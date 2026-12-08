@@ -170,7 +170,7 @@ public Result<Object> predict(@RequestBody PlayerPredictRequest request)
 
 **根因**：安全性修复移除 `DB_PASSWORD` 默认值 → `${DB_PASSWORD}` 无环境变量时为空
 
-**修复**：恢复 `${DB_PASSWORD:223688}` 本地开发默认值，生产通过环境变量覆盖
+**修复**：恢复 `${DB_PASSWORD:******}` 本地开发默认值，生产通过环境变量覆盖
 
 ---
 

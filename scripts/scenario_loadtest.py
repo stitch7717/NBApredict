@@ -10,6 +10,7 @@ DB 断言：直连 MySQL（nba_predict），压完查库验证业务语义
 """
 
 import argparse
+import os
 import asyncio
 import json
 import re
@@ -37,7 +38,10 @@ TASK_NAME = "update_matchup_data"         # 幂等校验用任务（算法服务
 MYSQL = r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe"
 DB = "nba_predict"
 DB_USER = "root"
-DB_PWD = "223688"
+DB_PWD = os.getenv("DB_PASSWORD", "")
+
+if not DB_PWD:
+    raise SystemExit("请先设置环境变量 DB_PASSWORD（脚本不再内置默认密码）")
 
 PREFIX = "lt"  # 压测账号统一前缀，便于事后清理
 

@@ -19,7 +19,7 @@
 
 | 问题 | 模块 | 修复 |
 |------|------|------|
-| 数据库密码硬编码 `223688` | Java | 移除默认值，仅用 `${DB_PASSWORD}` |
+| 数据库密码硬编码 `******` | Java | 移除默认值，仅用 `${DB_PASSWORD}` |
 | CORS `*` + `allowCredentials(true)` | Java | 限制为 localhost:5173/3000 |
 | SQL 日志 stdout 泄露 | Java | 改为 Slf4jImpl |
 | .env 明文密码 | Python | 创建 .env.example，.env 加入 .gitignore |

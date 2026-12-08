@@ -2982,7 +2982,7 @@ if p_value < 0.05:
 
 
 
-* `application.yml`：移除数据库密码默认值 `223688` → `${DB_PASSWORD}`（无默认值，缺失即报错）
+* `application.yml`：移除数据库密码默认值 `******` → `${DB_PASSWORD}`（无默认值，缺失即报错）
 
 * `CorsConfig.java`：`allowedOriginPatterns("*")` → 限制为 `localhost:5173, localhost:3000`
 
@@ -2992,7 +2992,7 @@ if p_value < 0.05:
 
 
 
-* `.env`：真实密码 `DB_PASSWORD=223688` → 创建 `.env.example` 模板，`.env` 加入 `.gitignore`
+* `.env`：真实密码 `DB_PASSWORD=******` → 创建 `.env.example` 模板，`.env` 加入 `.gitignore`
 
 * `exceptions.py`：所有异常处理器返回 `status_code=200` → 修正为 400/404/500
 
@@ -3443,7 +3443,7 @@ result.predictHomeScore
 
 
 ```
-password: ${DB_PASSWORD:223688}
+password: ${DB_PASSWORD:******}
 ```
 
 #### 13.4.2 Sass 弃用警告

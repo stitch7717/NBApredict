@@ -30,9 +30,9 @@ public class UserDataInitializer implements CommandLineRunner {
 
     public UserDataInitializer(UserMapper userMapper,
                                @Value("${app.default-admin.username:admin}") String adminUsername,
-                               @Value("${app.default-admin.password:admin123}") String adminPassword,
+                               @Value("${app.default-admin.password:}") String adminPassword,
                                @Value("${app.default-user.username:user}") String userUsername,
-                               @Value("${app.default-user.password:user123}") String userPassword) {
+                               @Value("${app.default-user.password:}") String userPassword) {
         this.userMapper = userMapper;
         this.adminUsername = adminUsername;
         this.adminPassword = adminPassword;
@@ -47,6 +47,10 @@ public class UserDataInitializer implements CommandLineRunner {
     }
 
     private void seed(String username, String rawPassword, String nickname, String role) {
+        if (rawPassword == null || rawPassword.isBlank()) {
+            log.warn("未配置预置账号密码（app.default-*.password），跳过创建账号: {}", username);
+            return;
+        }
         Long exists = userMapper.selectCount(
                 Wrappers.<User>lambdaQuery().eq(User::getUsername, username));
         if (exists != null && exists > 0) {
