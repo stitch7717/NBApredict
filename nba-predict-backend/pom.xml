@@ -71,6 +71,18 @@
             <version>${hutool.version}</version>
         </dependency>
 
+        <!-- Quartz 定时任务：JDBC JobStore 持久化 + 集群，任务定义落库可运维 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-quartz</artifactId>
+        </dependency>
+
+        <!-- Redis：高频赛事/球队查询缓存 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+
         <!-- OkHttp -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>

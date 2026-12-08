@@ -35,6 +35,7 @@ public enum ResultCode {
     USERNAME_EXISTS(1009, "用户名已存在"),
     LOGIN_FAILED(1010, "用户名或密码错误"),
     ROLE_MISMATCH(1011, "账号类型与所选入口不符"),
+    DATA_CONFLICT(1012, "数据冲突，请勿重复提交"),
 
     // 算法层错误 2xxx
     ALGORITHM_ERROR(2001, "算法调用失败"),

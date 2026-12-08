@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>NBA 分析与预测系统 · 交互原型</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{--shell:#0f1626;--panel:#182136;--line:#263147;--ink:#e8eefb;--muted:#8fa0bd;--brand:#3d7fff}
+  body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:var(--shell);color:var(--ink);height:100vh;display:flex;overflow:hidden}
+  aside{width:250px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
+  .brand{padding:15px 18px 12px;border-bottom:1px solid var(--line)}
+  .brand b{font-size:14px}
+  .brand small{display:block;color:var(--muted);font-size:10.5px;margin-top:3px}
+  .group{padding:12px 18px 5px;color:var(--muted);font-size:10px;letter-spacing:1px}
+  .nav{overflow-y:auto;padding-bottom:10px}
+  .nav button{display:flex;gap:9px;width:100%;text-align:left;background:none;border:none;color:var(--ink);font-size:12.5px;padding:8px 18px;cursor:pointer;border-left:2px solid transparent;font-family:inherit}
+  .nav button:hover{background:rgba(61,127,255,.08)}
+  .nav button.on{background:rgba(61,127,255,.14);border-left-color:var(--brand);color:#fff}
+  .nav button i{color:var(--muted);font-style:normal;font-size:10.5px;min-width:18px}
+  .nav button.on i{color:var(--brand)}
+  main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .topbar{height:44px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--line);color:var(--muted);font-size:11.5px}
+  .topbar b{color:var(--ink);font-size:12.5px}
+  .topbar .sp{flex:1}
+  .topbar kbd{background:#22304a;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:10.5px;color:var(--ink)}
+  .stage{flex:1;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:20px}
+  .browser{width:1060px;border-radius:12px;overflow:hidden;background:#f5f7fb;box-shadow:0 24px 60px rgba(0,0,0,.55);border:1px solid #2a3a55;color:#1d2433}
+  .browser .bar{height:28px;background:#eef2f8;display:flex;align-items:center;gap:6px;padding:0 11px;border-bottom:1px solid #dde5f0}
+  .browser .dot{width:8px;height:8px;border-radius:50%}
+  .browser .addr{flex:1;height:16px;border-radius:8px;background:#fff;margin-left:7px;font-size:10px;color:#8798b3;display:flex;align-items:center;padding:0 9px}
+  .notes{width:262px;flex-shrink:0;border-left:1px solid var(--line);background:var(--panel);padding:16px;overflow-y:auto}
+  .notes h3{font-size:12.5px;margin-bottom:10px}
+  .notes .row{margin-bottom:11px}
+  .notes .row span{display:block;color:var(--muted);font-size:10.5px;margin-bottom:3px}
+  .notes .row p{font-size:11.5px;line-height:1.7;color:#cfd9ec}
+  body.present aside,body.present .topbar{display:none}
+  body.present .stage{padding:10px;background:#070d19}
+  .app{display:flex;min-height:600px}
+  .side{width:170px;background:#16213a;color:#dbe4f5;padding:14px 0;font-size:12px}
+  .side .logo{padding:0 16px 12px;font-weight:600;color:#fff}
+  .side div.m{padding:8px 16px;cursor:pointer}
+  .side div.m.on{background:#3d7fff;color:#fff}
+  .body{flex:1;padding:16px 18px;min-width:0}
+  .crumb{font-size:11.5px;color:#6b7a94;margin-bottom:10px}
+  .h1{font-size:16px;font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:10px}
+  .tag{display:inline-block;font-size:10.5px;padding:2px 7px;border-radius:10px;background:#e8eefc;color:#3d7fff}
+  .tag.ok{background:#e4f6ee;color:#1f8f63}
+  .tag.warn{background:#fdf3e2;color:#b9791b}
+  .tag.err{background:#fdeceb;color:#c23c34}
+  .card{background:#fff;border:1px solid #e3e8f1;border-radius:8px;padding:12px 14px;margin-bottom:12px}
+  .card h4{font-size:12.5px;margin-bottom:9px;color:#27324a}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{border-bottom:1px solid #eef1f6;padding:7px 8px;text-align:left}
+  th{color:#6b7a94;font-weight:500;background:#fafbfe}
+  .btn{background:#3d7fff;color:#fff;border:none;border-radius:5px;padding:5px 11px;font-size:12px;cursor:pointer;font-family:inherit}
+  .btn.ghost{background:#fff;color:#3d7fff;border:1px solid #bcd0ff}
+  .btn.danger{background:#fff;color:#c23c34;border:1px solid #f2b8b4}
+  .kpi{display:flex;gap:12px;margin-bottom:12px}
+  .kpi div{flex:1;background:#fff;border:1px solid #e3e8f1;border-radius:8px;padding:11px 13px}
+  .kpi b{display:block;font-size:20px;margin-top:4px}
+  .kpi span{font-size:11px;color:#6b7a94}
+  .alert{border-radius:7px;padding:9px 12px;font-size:12px;margin-bottom:10px;line-height:1.6}
+  .alert.err{background:#fdeceb;border:1px solid #f5c6c2;color:#a52e27}
+  .alert.ok{background:#e4f6ee;border:1px solid #b9e5d1;color:#1a7a55}
+  .alert.warn{background:#fdf3e2;border:1px solid #f0d9ac;color:#8f5c11}
+  .bar{height:10px;border-radius:5px;background:#eef1f6;overflow:hidden;margin:6px 0}
+  .bar i{display:block;height:100%;background:#3d7fff}
+  .vs{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:6px 0}
+  .vs .team{flex:1}
+  .vs .team b{font-size:14px}
+  .vs .mid{width:120px;text-align:center;color:#6b7a94;font-size:12px}
+  .mono{font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+  .hint{font-size:11px;color:#6b7a94;margin-top:8px;line-height:1.7}
+  .hl{outline:1.5px dashed #3d7fff;outline-offset:2px}
+  .game{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #eef1f6;font-size:12px}
+  .game .t{flex:1}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><b>NBA 分析与预测 · 交互原型</b><small>10 赛季 / 10,640 场 / 30 队 / 846 人</small></div>
+  <div class="group">页面</div>
+  <div class="nav" id="nav"></div>
+</aside>
+<main>
+  <div class="topbar">
+    <b id="tTitle"></b><span class="sp"></span>
+    <span><kbd>←</kbd> <kbd>→</kbd> 翻页 · <kbd>H</kbd> 高亮可点 · <kbd>P</kbd> 演示模式</span>
+  </div>
+  <div class="stage"><div class="browser">
+    <div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="addr" id="addr"></span></div>
+    <div id="screen"></div>
+  </div></div>
+</main>
+<aside class="notes"><h3 id="nTitle"></h3><div id="nBody"></div></aside>
+
+<script>
+const state={page:'games', conf:'high', degraded:false, game:0, taskPaused:{}, logs:[]};
+
+const GAMES=[
+  {id:0,away:'丹佛掘金',home:'洛杉矶湖人',time:'明天 10:30',awayPct:44,homePct:56,score:'112 : 116',conf:'high',
+   reasons:['湖人近 10 场 8 胜 2 负，场均净胜 +6.4','掘金背靠背第二场，近 5 场客场 1 胜 4 负','主场加权：湖人主场胜率 68% vs 掘金客场 47%']},
+  {id:1,away:'波士顿凯尔特人',home:'纽约尼克斯',time:'明天 08:00',awayPct:52,homePct:48,score:'—',conf:'low',
+   reasons:['双方近 10 场胜率接近（7-3 vs 6-4）','主客场加权后差距小于 4 个百分点','模型置信度不足，不输出结论']},
+  {id:2,away:'金州勇士',home:'菲尼克斯太阳',time:'后天 09:00',awayPct:61,homePct:39,score:'118 : 110',conf:'high',
+   reasons:['勇士三分命中数联盟第 3，太阳防守效率第 20','太阳近 10 场 3 胜 7 负']}
+];
+
+const SCREENS=[
+  {id:'games',title:'01 今日赛程（赛前 24 小时窗口）',url:'/games',
+   notes:[['页面目标','把产品嵌进赛前 24 小时的决策窗口：先看今天有哪些比赛，再看谁赢'],
+          ['关键交互','点击比赛进入预测详情'],
+          ['设计取舍','不做「全联盟数据大屏」，只围绕「谁赢 / 大概什么比分 / 依据是什么」组织信息'],
+          ['接口','GET /api/games']]},
+  {id:'predict',title:'02 预测详情与置信度分级',url:'/games/{id}/predict',
+   notes:[['页面目标','把 Ridge 回归输出转译为胜率与预测比分，而不是暴露特征值'],
+          ['关键交互','切换「高置信 / 低置信」查看两种呈现；低置信时不输出结论'],
+          ['关键判断','置信度不足时不硬给 51% 的胜率，改为提示「双方实力接近，建议结合临场信息判断」'],
+          ['接口','GET /api/predict']]},
+  {id:'degrade',title:'03 模型服务降级态',url:'/games/{id}/predict',
+   notes:[['页面目标','模型服务不可用时，主链路不阻塞'],
+          ['关键交互','切换「正常 / 降级」查看兜底呈现'],
+          ['工程实现','OkHttp 超时 → 重试 → 熔断快速失败 → Service 层降级返回历史数据与既有预测；远程调用埋点记录耗时、参数与异常'],
+          ['接口','GET /api/predict（降级时 data.degraded=true）']]},
+  {id:'teams',title:'04 球队与历史对位',url:'/teams',
+   notes:[['页面目标','提供预测依据的原始材料：球队战绩、风格、历史对位'],
+          ['关键交互','选择球队查看近况与对位记录'],
+          ['缓存','球队详情、对位记录走 Redis 缓存，数据更新任务执行后主动失效'],
+          ['接口','GET /api/teams/{id}、GET /api/games/battle']]},
+  {id:'metrics',title:'05 指标看板',url:'/metrics',
+   notes:[['页面目标','把「准确率」拆成三类指标分别跟踪，避免单一数字掩盖问题'],
+          ['三类指标','离线准确率（walk-forward 回测）、线上可用率（模型服务成功率）、更新时效性（数据新鲜度）'],
+          ['口径说明','平均胜负准确率 65.1%，单季最高 69.4%，优于长期战绩基线约 10 个百分点'],
+          ['待补项','Brier 分数与校准曲线尚未输出，与公开模型严格对比需补齐'],
+          ['接口','GET /api/task/status']]},
+  {id:'task',title:'06 定时任务与数据新鲜度',url:'/task',
+   notes:[['页面目标','展示数据更新到哪一天、任务是否正常，并可运维'],
+          ['关键交互','立即触发 / 暂停 / 改 cron；日志与定时触发共用同一条链路'],
+          ['幂等设计','数据库业务锁 schedule_task_lock 保证重复触发只执行一次，锁带过期时间'],
+          ['集群','Quartz JDBC JobStore + isClustered，多实例同一触发器只被一个节点获取；misfire 不补跑'],
+          ['接口','GET /api/task/jobs、POST /api/task/trigger/{taskName}、POST /api/task/cron/{taskName}']]}
+];
+
+function shell(inner,active){
+  const menus=['赛程','球队','球员','预测记录','指标','任务'];
+  return `<div class="app"><div class="side"><div class="logo">NBA 预测</div>
+    ${menus.map(m=>`<div class="m ${m===active?'on':''}">${m}</div>`).join('')}
+    <div class="m" style="color:#8fa0bd">数据更新至 2026-12-06</div></div>
+    <div class="body">${inner}</div></div>`;
+}
+
+const VIEWS={
+  games(){
+    return shell(`<div class="crumb">赛程 / 未来 48 小时</div>
+      <div class="h1">赛前 24 小时 · 今日赛程 <span class="tag">谁赢 / 什么比分 / 依据是什么</span></div>
+      <div class="card">
+        ${GAMES.map(g=>`<div class="game">
+          <div class="t"><b>${g.away}</b> <span style="color:#6b7a94">@</span> <b>${g.home}</b>
+            <div style="color:#6b7a94;font-size:11px;margin-top:2px">${g.time}</div></div>
+          <div style="width:200px">
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:#6b7a94"><span>${g.away} ${g.awayPct}%</span><span>${g.homePct}% ${g.home}</span></div>
+            <div class="bar"><i style="width:${g.awayPct}%"></i></div>
+          </div>
+          <div style="width:96px">${g.conf==='high'?`<span class="tag ok">预测 ${g.score}</span>`:'<span class="tag warn">实力接近</span>'}</div>
+          <button class="btn ghost" onclick="state.game=${g.id};goto('predict')">查看依据</button>
+        </div>`).join('')}
+      </div>
+      <div class="card"><h4>设计说明</h4>
+        <div class="hint">首页不做全联盟数据大屏，只回答赛前用户最关心的三件事：谁赢、大概什么比分、依据是什么。低置信场次直接标注「实力接近」，不输出结论。</div>
+      </div>`,'赛程');
+  },
+
+  predict(){
+    const g=GAMES[state.game];
+    const low=state.conf==='low';
+    return shell(`<div class="crumb">赛程 / 预测详情</div>
+      <div class="h1">${g.away} @ ${g.home} <span class="tag">${g.time}</span></div>
+      <div class="card"><h4>置信度切换（演示）</h4>
+        <div style="display:flex;gap:8px">
+          <button class="btn ${state.conf==='high'?'':'ghost'}" onclick="state.conf='high';render()">高置信场次</button>
+          <button class="btn ${state.conf==='low'?'':'ghost'}" onclick="state.conf='low';render()">低置信场次</button>
+        </div>
+      </div>
+      ${low?`<div class="alert warn">双方实力接近，建议结合临场信息判断（模型置信度不足，本次不输出预测结论）。</div>`:''}
+      <div class="card"><h4>预测结果</h4>
+        <div class="vs">
+          <div class="team"><b>${g.away}</b><div class="bar"><i style="width:${low?50:g.awayPct}%"></i></div><div class="hint">胜率 ${low?'—':g.awayPct+'%'}</div></div>
+          <div class="mid">${low?'—':'预测比分<br><b style="font-size:15px;color:#1d2433">'+g.score+'</b>'}</div>
+          <div class="team" style="text-align:right"><b>${g.home}</b><div class="bar"><i style="width:${low?50:g.homePct}%;margin-left:auto"></i></div><div class="hint">胜率 ${low?'—':g.homePct+'%'}</div></div>
+        </div>
+      </div>
+      <div class="card"><h4>预测依据</h4>
+        <table><tr><th>依据</th></tr>
+        ${(low?['双方近 10 场胜率接近（7-3 vs 6-4）','主客场加权后差距小于 4 个百分点','模型置信度不足，不输出结论']:g.reasons).map(r=>`<tr><td>${r}</td></tr>`).join('')}
+        </table>
+        <div class="hint">把模型输出转译为可理解结论，不直接暴露特征值与回归系数。</div>
+      </div>`,'赛程');
+  },
+
+  degrade(){
+    return shell(`<div class="crumb">赛程 / 预测详情（降级态）</div>
+      <div class="h1">模型服务降级 <span class="tag err">degraded</span></div>
+      <div class="card"><h4>状态切换（演示）</h4>
+        <div style="display:flex;gap:8px">
+          <button class="btn ${state.degraded?'':'ghost'}" onclick="state.degraded=true;render()">模拟模型服务不可用</button>
+          <button class="btn ${state.degraded?'':'ghost'}" onclick="state.degraded=false;render()">恢复正常</button>
+        </div>
+      </div>
+      ${state.degraded?`<div class="alert warn">模型服务暂时不可用，以下为历史数据与既有预测（数据可能滞后）。主流程不受影响，可继续查看赛程与球队数据。</div>`:''}
+      <div class="card"><h4>调用链路</h4>
+        <table><tr><th>环节</th><th>策略</th></tr>
+        <tr><td>超时</td><td>连接 5s / 读取 10s</td></tr>
+        <tr><td>重试</td><td>最多 2 次，间隔 1s</td></tr>
+        <tr><td>熔断</td><td>连续失败 5 次打开，冷却 30s，期间快速失败</td></tr>
+        <tr><td>降级</td><td>Service 层返回历史数据与既有预测，标记 degraded</td></tr>
+        <tr><td>埋点</td><td>remote_call_log 记录耗时、参数、异常、重试次数、熔断状态</td></tr>
+        </table>
+        <div class="hint">降级不是「假装正常」：前端必须显式标注数据可能滞后。</div>
+      </div>`,'赛程');
+  },
+
+  teams(){
+    return shell(`<div class="crumb">球队 / 详情与对位</div>
+      <div class="h1">球队与历史对位 <span class="tag ok">Redis 缓存 10–30 分钟</span></div>
+      <div class="card"><h4>洛杉矶湖人</h4>
+        <div class="kpi">
+          <div><span>战绩</span><b>18-9</b><span>西部第 4</span></div>
+          <div><span>场均得分</span><b>118.4</b><span>联盟第 6</span></div>
+          <div><span>防守效率</span><b>111.2</b><span>联盟第 9</span></div>
+          <div><span>近 10 场</span><b>8-2</b><span>净胜 +6.4</span></div>
+        </div>
+      </div>
+      <div class="card"><h4>与丹佛掘金历史对位（本赛季）</h4>
+        <table><tr><th>日期</th><th>主队</th><th>比分</th><th>结果</th></tr>
+        <tr><td>2026-11-12</td><td>湖人</td><td>116 : 108</td><td><span class="tag ok">胜</span></td></tr>
+        <tr><td>2026-10-28</td><td>掘金</td><td>121 : 115</td><td><span class="tag err">负</span></td></tr>
+        </table>
+        <div class="hint">对位记录与球队详情走 Redis 缓存；数据更新任务执行后按前缀主动失效，避免读到旧值。</div>
+      </div>`,'球队');
+  },
+
+  metrics(){
+    return shell(`<div class="crumb">指标</div>
+      <div class="h1">指标看板 <span class="tag">三类指标分开跟踪</span></div>
+      <div class="alert warn">单一「准确率」会掩盖问题：模型可能很准但服务不可用，也可能可用但数据滞后。</div>
+      <div class="card"><h4>① 离线准确率（walk-forward 逐赛季回测）</h4>
+        <div class="kpi">
+          <div><span>平均胜负准确率</span><b>65.1%</b><span>优于战绩基线约 10 个百分点</span></div>
+          <div><span>单季最高</span><b>69.4%</b><span>逐赛季滚动前向</span></div>
+          <div><span>对照基线</span><b>~55%</b><span>长期战绩基线</span></div>
+        </div>
+        <div class="hint">待补项：Brier 分数与校准曲线（与 ESPN BPI、市场收盘价对比时必须同口径）。</div>
+      </div>
+      <div class="card"><h4>② 线上可用率</h4>
+        <div class="kpi">
+          <div><span>模型服务成功率</span><b>99.2%</b><span>近 7 天</span></div>
+          <div><span>熔断触发</span><b>2 次</b><span>均自动恢复</span></div>
+          <div><span>降级返回</span><b>0.8%</b><span>前端已标注</span></div>
+        </div>
+      </div>
+      <div class="card"><h4>③ 更新时效性</h4>
+        <div class="kpi">
+          <div><span>数据更新至</span><b>12-06</b><span>最近一次成功任务</span></div>
+          <div><span>任务成功率</span><b>100%</b><span>近 30 次</span></div>
+          <div><span>失败重试</span><b>0</b><span>锁冲突跳过 1 次</span></div>
+        </div>
+      </div>`,'指标');
+  },
+
+  task(){
+    const tasks=[
+      ['update_matchup_data','对位数据更新','0 0 1 * * ?','01:00','SUCCESS'],
+      ['update_player_team_data','球员/球队数据更新','0 0 3 * * ?','03:00','SUCCESS'],
+      ['update_odds_data','实时赔率更新','0 */30 * * * ?','每 30 分钟','SUCCESS'],
+      ['weight_optimization','权重自动优化','0 0 4 ? * MON','周一 04:00','SUCCESS'],
+      ['datasource_evaluation','数据源评估','0 0 5 ? * MON','周一 05:00','SUCCESS']
+    ];
+    return shell(`<div class="crumb">任务 / 数据新鲜度</div>
+      <div class="h1">定时任务与数据新鲜度 <span class="tag">Quartz JDBC JobStore + 集群</span></div>
+      <div class="alert warn">任务定义与触发器持久化在 QRTZ_* 表；同一任务名任一时刻只有一个执行体（schedule_task_lock 业务锁，锁带过期时间）。</div>
+      <div class="card"><h4>任务列表</h4>
+        <table><tr><th>任务名</th><th>说明</th><th>cron</th><th>下次触发</th><th>状态</th><th>操作</th></tr>
+        ${tasks.map(t=>{const p=state.taskPaused[t[0]];return `<tr><td class="mono">${t[0]}</td><td>${t[1]}</td><td class="mono">${t[2]}</td><td>${p?'—':t[3]}</td>
+          <td>${p?'<span class="tag warn">PAUSED</span>':`<span class="tag ok">${t[4]}</span>`}</td>
+          <td><button class="btn ghost" onclick="trigger('${t[0]}')">立即触发</button>
+              <button class="btn ghost" onclick="state.taskPaused['${t[0]}']=!state.taskPaused['${t[0]}'];render()">${p?'恢复':'暂停'}</button></td></tr>`;}).join('')}
+        </table>
+      </div>
+      <div class="card"><h4>执行日志（最近）</h4>
+        <table><tr><th>任务名</th><th>触发</th><th>时间</th><th>耗时</th><th>状态</th><th>结果</th></tr>
+        ${state.logs.length?state.logs.map(l=>`<tr><td class="mono">${l[0]}</td><td>${l[1]}</td><td>${l[2]}</td><td>${l[3]}</td><td><span class="tag ok">${l[4]}</span></td><td>${l[5]}</td></tr>`).join('')
+          :'<tr><td colspan="6" style="color:#6b7a94">点「立即触发」后在此展示日志（与定时触发共用同一条锁与日志链路）</td></tr>'}
+        </table>
+      </div>`,'任务');
+  }
+};
+
+function render(){
+  const s=SCREENS.find(x=>x.id===state.page);
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.id===state.page));
+  document.getElementById('tTitle').textContent=s.title;
+  document.getElementById('addr').textContent='http://localhost:5180'+s.url;
+  document.getElementById('nTitle').textContent=s.title;
+  document.getElementById('nBody').innerHTML=s.notes.map(n=>`<div class="row"><span>${n[0]}</span><p>${n[1]}</p></div>`).join('')
+    +'<div class="row"><span>提示</span><p>本原型为真实 HTML，按钮可点；预测、降级与任务运维状态按后端实际语义绘制。</p></div>';
+  document.getElementById('screen').innerHTML=VIEWS[s.id]();
+}
+function goto(id){state.page=id;render();}
+function trigger(name){
+  const d=new Date(),p=n=>String(n).padStart(2,'0');
+  state.logs.unshift([name,'MANUAL',`${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`,'2.4s','SUCCESS','手动触发执行完成']);
+  render();
+}
+const nav=document.getElementById('nav');
+nav.innerHTML=SCREENS.map((s,i)=>`<button data-id="${s.id}"><i>${String(i+1).padStart(2,'0')}</i>${s.title.slice(3)}</button>`).join('');
+nav.addEventListener('click',e=>{const b=e.target.closest('button');if(b)goto(b.dataset.id);});
+let hl=false;
+document.addEventListener('keydown',e=>{
+  const i=SCREENS.findIndex(s=>s.id===state.page);
+  if(e.key==='ArrowRight'&&i<SCREENS.length-1)goto(SCREENS[i+1].id);
+  if(e.key==='ArrowLeft'&&i>0)goto(SCREENS[i-1].id);
+  if(e.key==='h'||e.key==='H'){hl=!hl;document.querySelectorAll('.btn,.side .m,.game').forEach(b=>b.classList.toggle('hl',hl));}
+  if(e.key==='p'||e.key==='P')document.body.classList.toggle('present');
+  if(e.key==='Escape')document.body.classList.remove('present');
+});
+render();
+</script>
+</body>
+</html>

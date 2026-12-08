@@ -28,6 +28,11 @@ public class TeamServiceImpl implements TeamService {
     private final HttpUtil httpUtil;
     private final ObjectMapper objectMapper;
     private final PredictRecordMapper predictRecordMapper;
+    private final com.nba.predict.common.cache.RedisCacheService cacheService;
+
+    /** 球队基础信息变更极少，缓存 30 分钟 */
+    private static final java.time.Duration TEAM_TTL = java.time.Duration.ofMinutes(30);
+    private static final String TEAM_KEY_PREFIX = "team:detail:";
 
     @Override
     public Page<Team> listTeams(int page, int size, String conference, String defenseType, String offenseType) {
@@ -51,10 +56,16 @@ public class TeamServiceImpl implements TeamService {
 
     @Override
     public Team getTeamDetail(Long teamId) {
+        String key = TEAM_KEY_PREFIX + teamId;
+        Team cached = cacheService.get(key, Team.class);
+        if (cached != null) {
+            return cached;
+        }
         Team team = teamMapper.selectById(teamId);
         if (team == null) {
             throw new BusinessException(ResultCode.TEAM_NOT_FOUND);
         }
+        cacheService.set(key, team, TEAM_TTL);
         return team;
     }
 

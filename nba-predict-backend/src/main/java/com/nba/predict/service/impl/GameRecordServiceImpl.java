@@ -26,6 +26,12 @@ public class GameRecordServiceImpl implements GameRecordService {
 
     private final GameRecordMapper gameRecordMapper;
     private final BattleRecordMapper battleRecordMapper;
+    private final com.nba.predict.common.cache.RedisCacheService cacheService;
+
+    /** 赛事详情与对位记录在赛前被高频访问，缓存 10 分钟 */
+    private static final java.time.Duration GAME_TTL = java.time.Duration.ofMinutes(10);
+    private static final String GAME_KEY_PREFIX = "game:detail:";
+    private static final String BATTLE_KEY_PREFIX = "battle:record:";
 
     @Override
     public Page<GameRecord> listGames(int page, int size, String season,
@@ -50,15 +56,27 @@ public class GameRecordServiceImpl implements GameRecordService {
 
     @Override
     public GameRecord getGameDetail(Long gameId) {
+        String key = GAME_KEY_PREFIX + gameId;
+        GameRecord cached = cacheService.get(key, GameRecord.class);
+        if (cached != null) {
+            return cached;
+        }
         GameRecord game = gameRecordMapper.selectById(gameId);
         if (game == null) {
             throw new BusinessException(ResultCode.GAME_NOT_FOUND);
         }
+        cacheService.set(key, game, GAME_TTL);
         return game;
     }
 
     @Override
     public Object getBattleRecord(Long team1Id, Long team2Id, String season) {
+        String key = BATTLE_KEY_PREFIX + team1Id + ":" + team2Id + ":" + (season == null ? "all" : season);
+        Map<String, Object> cached = cacheService.get(key, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {
+        });
+        if (cached != null) {
+            return cached;
+        }
         LambdaQueryWrapper<BattleRecord> wrapper = new LambdaQueryWrapper<>();
         wrapper.and(w -> w
                 .and(inner -> inner.eq(BattleRecord::getTeam1Id, team1Id).eq(BattleRecord::getTeam2Id, team2Id))
@@ -74,6 +92,7 @@ public class GameRecordServiceImpl implements GameRecordService {
         result.put("battle_records", records);
         result.put("team1_id", team1Id);
         result.put("team2_id", team2Id);
+        cacheService.set(key, result, GAME_TTL);
         return result;
     }
 }

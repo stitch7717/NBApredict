@@ -14,6 +14,7 @@ import com.nba.predict.service.UserService;
 import com.nba.predict.util.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 @Slf4j
@@ -37,7 +38,14 @@ public class UserServiceImpl implements UserService {
         user.setNickname(StrUtil.isBlank(request.nickname()) ? username : request.nickname().trim());
         // 公开注册一律为普通用户，管理员账号只能由初始化器创建
         user.setRole(AppConstants.ROLE_USER);
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException e) {
+            // 并发注册同一用户名时，「先查后改」会被多个请求同时穿过，
+            // 最终由唯一索引 uk_username 兜底；这里把约束冲突转成幂等业务语义，避免 500。
+            log.warn("并发注册冲突，已由唯一索引拦截: {}", username);
+            throw new BusinessException(ResultCode.USERNAME_EXISTS);
+        }
 
         log.info("新用户注册: {}", username);
         return AuthResponse.of(user, jwtUtil.create(user));

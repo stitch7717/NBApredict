@@ -1,111 +1,64 @@
 package com.nba.predict.scheduler;
 
-import com.nba.predict.entity.ScheduleTaskLog;
-import com.nba.predict.mapper.ScheduleTaskLogMapper;
+import com.nba.predict.common.cache.RedisCacheService;
 import com.nba.predict.util.HttpUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * 数据采集类任务（球员/球队、对位、赔率）。
+ *
+ * <p>调度由 Quartz 触发（见 {@code AlgorithmSyncJob}），本类只负责业务动作本身，
+ * 锁与执行日志统一交给 {@link TaskRunner}。</p>
+ */
 @Slf4j
-@Component
+@Service
 @RequiredArgsConstructor
 public class DataUpdateTask {
 
+    public static final String TASK_PLAYER_TEAM = "update_player_team_data";
+    public static final String TASK_MATCHUP = "update_matchup_data";
+    public static final String TASK_ODDS = "update_odds_data";
+
     private final HttpUtil httpUtil;
-    private final ScheduleTaskLogMapper taskLogMapper;
+    private final TaskRunner taskRunner;
+    private final RedisCacheService cacheService;
 
-    /**
-     * 每日凌晨3点：更新球员/球队基础数据
-     */
-    @Scheduled(cron = "0 0 3 * * ?")
-    public void updatePlayerAndTeamData() {
-        String taskName = "update_player_team_data";
-        ScheduleTaskLog taskLog = startTask(taskName, "DATA_UPDATE");
-
-        try {
+    /** 每日 03:00：更新球员/球队基础数据 */
+    public boolean updatePlayerAndTeamData(String triggerType, String owner) {
+        return taskRunner.run(TASK_PLAYER_TEAM, "DATA_UPDATE", triggerType, owner, () -> {
             Map<String, Object> request = new HashMap<>();
             request.put("type", "all");
             String response = httpUtil.post("/algorithm/data/update", request);
-
-            finishTask(taskLog, "SUCCESS", response);
-            log.info("球员/球队数据更新完成");
-        } catch (Exception e) {
-            finishTask(taskLog, "FAIL", e.getMessage());
-            log.error("球员/球队数据更新失败: {}", e.getMessage());
-        }
+            // 数据落库后主动失效相关缓存，避免读到旧值
+            cacheService.evictByPrefix("team:detail:");
+            cacheService.evictByPrefix("game:detail:");
+            cacheService.evictByPrefix("battle:record:");
+            return response;
+        });
     }
 
-    /**
-     * 每日凌晨1点：更新箭头人物对位数据
-     */
-    @Scheduled(cron = "0 0 1 * * ?")
-    public void updateMatchupData() {
-        String taskName = "update_matchup_data";
-        ScheduleTaskLog taskLog = startTask(taskName, "DATA_UPDATE");
-
-        try {
+    /** 每日 01:00：更新对位数据 */
+    public boolean updateMatchupData(String triggerType, String owner) {
+        return taskRunner.run(TASK_MATCHUP, "DATA_UPDATE", triggerType, owner, () -> {
             Map<String, Object> request = new HashMap<>();
             request.put("type", "matchup");
             String response = httpUtil.post("/algorithm/data/update", request);
-
-            finishTask(taskLog, "SUCCESS", response);
-            log.info("对位数据更新完成");
-        } catch (Exception e) {
-            finishTask(taskLog, "FAIL", e.getMessage());
-            log.error("对位数据更新失败: {}", e.getMessage());
-        }
+            cacheService.evictByPrefix("battle:record:");
+            return response;
+        });
     }
 
-    /**
-     * 每30分钟：更新实时赔率数据
-     */
-    @Scheduled(cron = "0 */30 * * * ?")
-    public void updateOddsData() {
-        String taskName = "update_odds_data";
-        ScheduleTaskLog taskLog = startTask(taskName, "ODDS_UPDATE");
-
-        try {
+    /** 每 30 分钟：更新实时赔率 */
+    public boolean updateOddsData(String triggerType, String owner) {
+        return taskRunner.run(TASK_ODDS, "ODDS_UPDATE", triggerType, owner, () -> {
             Map<String, Object> request = new HashMap<>();
             request.put("type", "odds");
-            String response = httpUtil.post("/algorithm/odds/collect", request);
-
-            finishTask(taskLog, "SUCCESS", response);
-            log.info("赔率数据更新完成");
-        } catch (Exception e) {
-            finishTask(taskLog, "FAIL", e.getMessage());
-            log.error("赔率数据更新失败: {}", e.getMessage());
-        }
-    }
-
-    private ScheduleTaskLog startTask(String taskName, String taskGroup) {
-        ScheduleTaskLog taskLog = new ScheduleTaskLog();
-        taskLog.setTaskName(taskName);
-        taskLog.setTaskGroup(taskGroup);
-        taskLog.setExecuteTime(LocalDateTime.now());
-        taskLog.setExecuteStatus("RUNNING");
-        taskLog.setTriggerType("SCHEDULED");
-        taskLog.setRetryCount(0);
-        taskLog.setMaxRetry(1);
-        taskLogMapper.insert(taskLog);
-        return taskLog;
-    }
-
-    private void finishTask(ScheduleTaskLog taskLog, String status, String result) {
-        taskLog.setFinishTime(LocalDateTime.now());
-        taskLog.setDuration((int) (java.time.Duration.between(
-                taskLog.getExecuteTime(), taskLog.getFinishTime()).getSeconds()));
-        taskLog.setExecuteStatus(status);
-        if ("FAIL".equals(status)) {
-            taskLog.setErrorMsg(result);
-        } else {
-            taskLog.setResult(result);
-        }
-        taskLogMapper.updateById(taskLog);
+            return httpUtil.post("/algorithm/odds/collect", request);
+        });
     }
 }

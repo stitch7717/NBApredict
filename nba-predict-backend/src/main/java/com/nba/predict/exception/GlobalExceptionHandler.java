@@ -5,6 +5,7 @@ import com.nba.predict.common.ResultCode;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -45,6 +46,13 @@ public class GlobalExceptionHandler {
                 .collect(Collectors.joining(", "));
         log.error("参数绑定失败: {}", message);
         return Result.error(ResultCode.PARAM_ERROR, message);
+    }
+
+    @ExceptionHandler(DuplicateKeyException.class)
+    public Result<Void> handleDuplicateKey(DuplicateKeyException e, HttpServletRequest request) {
+        // 唯一索引兜底生效时的统一出口：并发写冲突不应暴露成 500
+        log.warn("唯一约束冲突: {} - {}", request.getRequestURI(), e.getMessage());
+        return Result.error(ResultCode.DATA_CONFLICT);
     }
 
     @ExceptionHandler(Exception.class)
