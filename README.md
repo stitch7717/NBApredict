@@ -103,7 +103,7 @@ npm run dev                                        # http://localhost:3000
 截至 2026-12-20，21 项规划功能均已补齐实现并通过验收脚本（`scripts/verify_community_features.py` 66 项检查全部 PASS）：
 
 - **已实现**：赛程浏览、比赛详情、球队数据、球员数据、比赛预测、预测分析报告、预测记录、注册登录（JWT + 统一鉴权拦截器）、市场数据管理、赛果回填与校准（含前端弹窗）、用户预测、个人中心、论坛交流、积分排行榜、球员评分、球队球员维护、用户管理、论坛管理、评分管理、积分记录清理、系统设置；另含统计分析页与定时任务管理页。
-- **待完善（数据依赖）**：分距离段投篮数据（`team_shooting_zones`）、`WS/BPM/VORP` 真实值、身高体重回填——basketball-reference 当前返回 Cloudflare 质询页（直连与代理均为 403），需质询解除后重跑 `fetch_team_shooting.py` / `fetch_bbref_seasons.py`；数据源五维评分与线上特征口径统一列为 P2。
+- **数据层已完成刷新（2026-12-20）**：bbref 采集改为 Playwright 无头浏览器 + Clash 代理（`scripts/bbref_fetch.py` 通过 Cloudflare 质询），10 个赛季球员数据重抓（`player_data` 5,619 行，WS/BPM/VORP 真实值），`team_shooting_zones` 150 行入库，身高/体重/生日/年龄等由 ESPN 名单接口回填（`scripts/backfill_player_bio_espn.py`），`points_std/points_cv` 回填 2,194 行。剩余：线上特征口径统一（D-05，论文已披露差异）、持续 50 并发压测。
 - 执行记录见《改进方案》第 0.14 节；前端页面冒烟脚本 `scripts/ui_smoke_test.py`（14 个页面 0 Console 错误），截图输出到 `桌面/论文/_work/screenshots_real/`。
 
 ## 数据源

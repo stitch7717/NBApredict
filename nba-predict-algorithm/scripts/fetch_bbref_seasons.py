@@ -51,24 +51,18 @@ REQUEST_DELAY = 7.0  # bbref 礼貌间隔（过快会触发 Cloudflare 质询）
 BASE = "https://www.basketball-reference.com"
 
 
-def curl_fetch(url: str, retries: int = 4) -> str:
-    """用 curl 子进程抓取页面（Python requests 的 TLS 指纹会被 bbref 拦截）
-
-    Cloudflare 质询页（"Just a moment..."）出现时等待更久再重试。
-    """
+def curl_fetch(url: str, retries: int = 3) -> str:
+    """抓取页面：bbref 对 curl/requests 返回 Cloudflare 质询页，改用 Playwright 无头浏览器 + 代理。"""
+    from bbref_fetch import browser_fetch
     for attempt in range(retries):
         try:
-            r = subprocess.run(
-                ["curl", "-s", "-x", PROXY, "-A", USER_AGENT, "--max-time", "60", url],
-                capture_output=True, timeout=90,
-            )
-            html = r.stdout.decode("utf-8", errors="replace")
-            if len(html) > 10000 and "Just a moment" not in html and "<html" in html.lower():
+            html = browser_fetch(url)
+            if len(html) > 10000 and "Just a moment" not in html[:3000] and "<html" in html.lower():
                 return html
             logger.warning(f"  响应异常/质询页 ({len(html)}B)，第 {attempt + 1} 次重试: {url[:80]}")
         except Exception as e:
-            logger.warning(f"  curl 失败 ({e})，重试 {attempt + 1}: {url[:80]}")
-        time.sleep(20 * (attempt + 1))
+            logger.warning(f"  浏览器抓取失败 ({e})，重试 {attempt + 1}: {url[:80]}")
+        time.sleep(5 * (attempt + 1))
     return ""
 
 
@@ -77,10 +71,17 @@ def delay():
 
 
 def norm_name(name: str) -> str:
-    """名字规范化: 去重音 + 小写（'Nikola Jokić' -> 'nikola jokic'）"""
+    """名字规范化: 去重音 + 去标点/反斜杠 + 去 Jr./III 等后缀 + 小写。
+
+    例：'Nikola Jokić' -> 'nikola jokic'；"De\'Anthony Melton" -> 'deanthony melton'；
+    'Jimmy Butler III' 与 'Jimmy Butler' 视为同一球员。
+    """
     s = unicodedata.normalize("NFKD", str(name))
     s = "".join(c for c in s if not unicodedata.combining(c))
-    return s.strip().lower()
+    s = re.sub(r"[^A-Za-z0-9 ]", "", s)
+    s = re.sub(r"\s+", " ", s).strip().lower()
+    s = re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", s)
+    return s
 
 
 def bbref_slug_map(html: str) -> dict:
@@ -102,25 +103,31 @@ def fallback_nba_id(nkey: str) -> str:
 
 
 def fetch_player_pages(season: str):
-    """抓取某赛季的 3 个球员数据页，返回合并 DataFrame 与 slug 映射"""
+    """抓取某赛季的 3 个球员数据页（仅常规赛主表），返回合并 DataFrame 与 slug 映射"""
     year = BBREF_YEAR[season]
+    table_id_map = {"per_game": "per_game_stats", "advanced": "advanced", "per_poss": "per_poss"}
     pages = {"per_game": None, "advanced": None, "per_poss": None}
     slug_map = {}
-    for kind in pages:
+    for kind, table_id in table_id_map.items():
         url = f"{BASE}/leagues/NBA_{year}_{kind}.html"
         html = curl_fetch(url)
         if not html:
             logger.error(f"  [{season}] {kind} 页面抓取失败")
             continue
-        tables = [flat(t) for t in pd.read_html(StringIO(html))]
-        if kind == "per_game":
-            matches = [t for t in tables if "Player" in list(t.columns) and "PTS" in list(t.columns)]
-        elif kind == "advanced":
-            matches = [t for t in tables if "Player" in list(t.columns) and "PER" in list(t.columns)]
+        # 联赛页同时包含常规赛表与季后赛表（*_post），必须按 table id 精确取常规赛主表
+        soup = BeautifulSoup(html, "html.parser")
+        tbl = soup.find("table", id=table_id)
+        if tbl is not None:
+            pages[kind] = flat(pd.read_html(StringIO(str(tbl)))[0])
         else:
-            matches = [t for t in tables if "Player" in list(t.columns) and "ORtg" in list(t.columns)]
-        # bbref 可能把球员表拆成多段 <table>，全部合并
-        pages[kind] = pd.concat(matches, ignore_index=True) if matches else None
+            tables = [flat(t) for t in pd.read_html(StringIO(html))]
+            if kind == "per_game":
+                matches = [t for t in tables if "Player" in list(t.columns) and "PTS" in list(t.columns)]
+            elif kind == "advanced":
+                matches = [t for t in tables if "Player" in list(t.columns) and "PER" in list(t.columns)]
+            else:
+                matches = [t for t in tables if "Player" in list(t.columns) and "ORtg" in list(t.columns)]
+            pages[kind] = matches[0] if matches else None
         slug_map.update(bbref_slug_map(html))
         delay()
 
@@ -130,6 +137,8 @@ def fetch_player_pages(season: str):
     per_game = per_game[per_game["Rk"] != "Rk"].copy()
     # 去掉分段表重复的表头行和 League Average 汇总行
     per_game = per_game[~per_game["Player"].astype(str).isin(["Player", "League Average"])]
+    # 新版 bbref 的分段表头行会在 Tm 列出现 "Team"
+    per_game = per_game[per_game["Tm"].astype(str).str.strip() != "Team"]
 
     # 合并 advanced 与 per_poss
     for kind, cols in [("advanced", ["PER", "TS%", "USG%", "WS", "BPM", "VORP", "AST%", "TRB%", "STL%", "BLK%", "TOV%"]),
@@ -138,6 +147,8 @@ def fetch_player_pages(season: str):
         if df is None:
             continue
         df = df[df["Rk"] != "Rk"].copy()
+        df = df[~df["Player"].astype(str).isin(["Player", "League Average"])]
+        df = df[df["Tm"].astype(str).str.strip() != "Team"]
         key = df["Player"].map(norm_name) + "_" + df["Tm"].astype(str)
         per_game["_key"] = per_game["Player"].map(norm_name) + "_" + per_game["Tm"].astype(str)
         df["_key"] = key
@@ -210,10 +221,15 @@ def team_abbr_map(db) -> dict:
     用尾词（最后一个单词）做桥接，30 队尾词均唯一。
     """
     mapping = {}
+    # bbref 与 NBA 标准缩写差异
+    bbref_aliases = {"BRK": "BKN", "CHO": "CHA", "PHO": "PHX"}
     for t in db.query(Team).all():
         for key in (t.abbreviation, t.team_name, t.team_name_en):
             if key:
                 mapping[key] = t.team_id
+        for alias, std in bbref_aliases.items():
+            if t.abbreviation == std:
+                mapping[alias] = t.team_id
     return mapping
 
 
@@ -337,8 +353,11 @@ def save_player_season(df: pd.DataFrame, season: str, force: bool = False):
         grouped = df.groupby("_norm", sort=False)
         for nkey, grp in grouped:
             rows = grp.to_dict("records")
-            partial = [r for r in rows if str(r.get("Tm", "")) != "TOT"]
-            tot = [r for r in rows if str(r.get("Tm", "")) == "TOT"]
+            # bbref 多队球员汇总行的 Tm 现为 2TM / 3TM / 4TM（旧版为 TOT），统一识别为汇总行
+            def _is_tot(v):
+                return bool(re.fullmatch(r"(?:\d+TM|TOT)", str(v or "").strip().upper()))
+            partial = [r for r in rows if not _is_tot(r.get("Tm", ""))]
+            tot = [r for r in rows if _is_tot(r.get("Tm", ""))]
             skipped_tot += len(tot)
             if not partial:
                 continue
@@ -446,7 +465,8 @@ def fetch_team_season(season: str, force: bool = False):
                     created += 1
                 td.wins = int_or_null(row.get("W")) or 0
                 td.losses = int_or_null(row.get("L")) or 0
-                td.win_percentage = num(row.get("W-L%"))
+                # 新版 bbref 战绩表列名为 W/L%（旧版 W-L%）
+                td.win_percentage = num(row.get("W/L%", row.get("W-L%", 0)))
                 td.points_per_game = num(row.get("PS/G"))
                 td.opponent_points = num(row.get("PA/G"))
                 updated += 1
@@ -511,6 +531,16 @@ def backfill_player_bio(current_season: str = "2025-26"):
                         pass
                 if not player.jersey_number and row.get("#"):
                     player.jersey_number = int_or_null(row.get("#"))
+                # 同步回填本赛季 player_roster 的身高/体重（若为空）
+                roster_rows = db.query(PlayerRoster).filter(
+                    PlayerRoster.player_id == player.player_id,
+                    PlayerRoster.season == current_season,
+                ).all()
+                for rr in roster_rows:
+                    if not rr.height and row.get("Ht"):
+                        rr.height = cm_from_bbref(str(row["Ht"]))
+                    if not rr.weight and row.get("Wt"):
+                        rr.weight = kg_from_lbs(row["Wt"])
                 updated += 1
             db.commit()
     logger.info(f"球员资料回填: 更新 {updated} 条")
@@ -545,10 +575,14 @@ if __name__ == "__main__":
     parser.add_argument("--seasons", default=None, help="逗号分隔赛季，如 2016-17,2017-18")
     parser.add_argument("--force", action="store_true", help="覆盖已有赛季数据")
     parser.add_argument("--skip-bio", action="store_true", help="跳过球员资料回填")
+    parser.add_argument("--only-bio", action="store_true", help="只抓 30 支球队名单页回填球员资料，跳过赛季数据页")
     args = parser.parse_args()
 
-    run(
-        seasons=args.seasons.split(",") if args.seasons else None,
-        force=args.force,
-        skip_bio=args.skip_bio,
-    )
+    if args.only_bio:
+        backfill_player_bio()
+    else:
+        run(
+            seasons=args.seasons.split(",") if args.seasons else None,
+            force=args.force,
+            skip_bio=args.skip_bio,
+        )

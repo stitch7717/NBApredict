@@ -45,24 +45,18 @@ ZONE_ALIASES = [
 EXPECTED_ZONES = ["at_rim", "3_10", "10_16", "16_3p", "3p"]
 
 
-def curl_fetch(url: str, retries: int = 5) -> str:
-    """curl 子进程抓取；Cloudflare 质询页出现时指数退避重试"""
+def curl_fetch(url: str, retries: int = 3) -> str:
+    """抓取页面：bbref 对 curl/requests 返回 Cloudflare 质询页，改用 Playwright 无头浏览器 + 代理。"""
+    from bbref_fetch import browser_fetch
     for attempt in range(retries):
-        r = subprocess.run(
-            ["curl", "-s", "-x", PROXY, "-A", USER_AGENT, "--max-time", "60", url],
-            capture_output=True, text=True, timeout=90,
-        )
-        html = r.stdout or ""
-        if "Just a moment" in html or "cf-challenge" in html.lower():
-            wait = 30 * (2 ** attempt)
-            logger.warning(f"Cloudflare 质询页，{wait}s 后重试 ({attempt + 1}/{retries})")
-            time.sleep(wait)
-            continue
-        if len(html) < 5000:
-            logger.warning(f"页面过小({len(html)}B)，可能被拦截，重试 ({attempt + 1}/{retries})")
-            time.sleep(REQUEST_DELAY)
-            continue
-        return html
+        try:
+            html = browser_fetch(url)
+            if len(html) >= 5000 and "Just a moment" not in html[:3000]:
+                return html
+            logger.warning(f"页面过小或仍为质询页({len(html)}B)，重试 ({attempt + 1}/{retries})")
+        except Exception as e:
+            logger.warning(f"浏览器抓取失败: {e}，重试 ({attempt + 1}/{retries})")
+        time.sleep(5 * (attempt + 1))
     return ""
 
 
@@ -75,45 +69,68 @@ def normalize_zone(label: str):
 
 
 def parse_shooting_table(html: str):
-    """解析 Shooting 表，返回 {zone_key: (fg_made, fg_attempted, fg_pct)}"""
+    """解析球队页 Shooting 表（Team Totals 行）与 Team and Opponent 表的 Team 行。
+
+    bbref 现版球队页的 shooting 表为球员级明细 + tfoot 的 Team Totals 行，
+    距离段字段为 pct_fga_00_03 / fg_pct_00_03 等；出手数 = 总 FGA × 出手占比。
+    返回 {zone_key: (fg_made, fg_attempted, fg_pct)}。
+    """
     soup = BeautifulSoup(html, "html.parser")
     table = soup.find("table", id="shooting")
     if table is None:
         return None
 
-    # 表头 → 列名（bbref 列名带注释会拼成 "FieldName"，用 data-stat 更稳）
-    headers = {}
-    for th in table.find("thead").find_all("th"):
-        stat = th.get("data-stat", "")
-        headers[th] = stat
+    totals_tr = None
+    tfoot = table.find("tfoot")
+    if tfoot:
+        totals_tr = tfoot.find("tr")
+    if totals_tr is None:
+        for tr in table.find("tbody").find_all("tr"):
+            name_cell = tr.find(attrs={"data-stat": "name_display"})
+            if name_cell and "Team Totals" in name_cell.get_text():
+                totals_tr = tr
+                break
+    if totals_tr is None:
+        return None
 
-    rows = table.find("tbody").find_all("tr")
+    totals = {}
+    for cell in totals_tr.find_all(["th", "td"]):
+        stat = cell.get("data-stat")
+        if stat:
+            totals[stat] = cell.get_text(strip=True)
+
+    # 球队总出手数取自 Team and Opponent 表的 Team 行
+    total_fga = None
+    team_table = soup.find("table", id="team_and_opponent")
+    if team_table is not None:
+        for tr in team_table.find("tbody").find_all("tr"):
+            first = tr.find(["th", "td"])
+            if first and first.get_text(strip=True) == "Team":
+                fga_cell = tr.find(attrs={"data-stat": "fga"})
+                if fga_cell:
+                    total_fga = float(re.sub(r"[^0-9.]", "", fga_cell.get_text(strip=True)) or 0)
+                break
+    if not total_fga:
+        return None
+
+    zone_fields = {
+        "at_rim": ("pct_fga_00_03", "fg_pct_00_03"),
+        "3_10": ("pct_fga_03_10", "fg_pct_03_10"),
+        "10_16": ("pct_fga_10_16", "fg_pct_10_16"),
+        "16_3p": ("pct_fga_16_xx", "fg_pct_16_xx"),
+        "3p": ("pct_fga_fg3a", "fg_pct_fg3a"),
+    }
     result = {}
-    for tr in rows:
-        cells = tr.find_all(["th", "td"])
-        if not cells:
-            continue
-        label = cells[0].get_text(strip=True)
-        zone = normalize_zone(label)
-        if zone is None:
-            continue
-        values = {}
-        for cell, stat in zip(cells[1:], [c.get("data-stat", "") for c in cells[1:]]):
-            values[stat] = cell.get_text(strip=True)
+    for zone, (freq_key, pct_key) in zone_fields.items():
         try:
-            fg = int(re.sub(r"[^0-9]", "", values.get("fg", "0")) or 0)
-            fga = int(re.sub(r"[^0-9]", "", values.get("fga", "0")) or 0)
-            if fga == 0:  # 个别赛季列名不同，用 2P+3P 合计兜底
-                fg = int(re.sub(r"[^0-9]", "", values.get("fg2", "0")) or 0) + \
-                     int(re.sub(r"[^0-9]", "", values.get("fg3", "0")) or 0)
-                fga = int(re.sub(r"[^0-9]", "", values.get("fga2", "0")) or 0) + \
-                      int(re.sub(r"[^0-9]", "", values.get("fga3", "0")) or 0)
-            pct_text = values.get("fg_pct", "")
-            pct = float(re.sub(r"[^0-9.]", "", pct_text) or 0) / 100 if "%" in pct_text else float(pct_text or 0)
-        except (ValueError, KeyError):
-            logger.warning(f"行解析失败: {label}")
+            freq = float(totals.get(freq_key) or 0)
+            pct_text = totals.get(pct_key) or "0"
+            pct = float(pct_text) if pct_text else 0.0
+        except ValueError:
             continue
-        result[zone] = (fg, fga, pct)
+        att = int(round(total_fga * freq))
+        made = int(round(att * pct))
+        result[zone] = (made, att, pct)
     return result
 
 
@@ -128,9 +145,12 @@ def main():
     inserted = 0
     failures = []
     with SessionLocal() as db:
+        # bbref 球队缩写与 NBA 标准缩写差异：BKN→BRK、CHA→CHO、PHX→PHO
+        bbref_abbr = {"BKN": "BRK", "CHA": "CHO", "PHX": "PHO"}
         for i, team in enumerate(teams):
             abbr = team.abbreviation
-            url = f"{BASE}/teams/{abbr}/{year}.html"
+            url_abbr = bbref_abbr.get(abbr, abbr)
+            url = f"{BASE}/teams/{url_abbr}/{year}.html"
             html = curl_fetch(url)
             zones = parse_shooting_table(html) if html else None
             if not zones or len(zones) < len(EXPECTED_ZONES):
