@@ -1,203 +1,137 @@
-# NBA球员与球队表现预测系统
+# 基于 SpringBoot + FastAPI 的 NBA 分析预测系统
 
-## 项目概述
-
-基于数据驱动的NBA球员与球队表现预测系统，采用纯统计学方法（非AI），支持双版本预测（纯系统 vs 系统+赔率融合）。
+本科毕业设计（软件工程）项目：数据驱动的 NBA 比赛胜负与比分预测系统。系统采用前后端分离 + 算法服务独立部署架构，基于 ESPN / Basketball-Reference / ESPN 伤病 / Kaggle 赔率多源数据，以 16 维特征的 Ridge 回归模型预测两队得分、再由分差换算胜率，并提供预测分析报告、用户体系与社区功能。
 
 ## 技术架构
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                    前端表现层                            │
-│              Vue3 + Element Plus + ECharts               │
-└─────────────────────────────────────────────────────────┘
-                          │ HTTP
-┌─────────────────────────────────────────────────────────┐
-│                    后端服务层                            │
-│                SpringBoot 3.2 + MyBatis-Plus            │
-└─────────────────────────────────────────────────────────┘
-                          │ HTTP
-┌─────────────────────────────────────────────────────────┐
-│                    算法计算层                            │
-│               Python + FastAPI + Pandas + Sklearn        │
-└─────────────────────────────────────────────────────────┘
-                          │ JDBC
-┌─────────────────────────────────────────────────────────┐
-│                    数据持久层                            │
-│                        MySQL 8.0                         │
-└─────────────────────────────────────────────────────────┘
+前端表现层   Vue3 + Vite + Element Plus + ECharts + Pinia
+     │  /api/* → Java 8080     /data/*、/algorithm/* → Python 8000（Vite / Nginx 代理）
+后端服务层   Spring Boot 3.4 + MyBatis-Plus + Quartz + OkHttp
+     │  HTTP（超时 / 重试 / 熔断 / 降级）
+算法计算层   Python 3.11 + FastAPI + scikit-learn（Ridge 回归）
+     │  JDBC / SQLAlchemy
+数据持久层   MySQL 8.0（nba_predict）
 ```
+
+**核心指标（9 折走查式回测，10,832 场验证样本）**
+
+| 模型 | 胜率准确率 | 总分 MAE | 分差 MAE | Brier |
+|---|---|---|---|---|
+| Ridge（α=1.0，生产模型） | 65.21% | 15.05 | 10.87 | 0.2189 |
+| 猜主队基线 | 56.18% | — | — | — |
+| 盘口热门基准 | 67.6% | — | — | — |
+| L7 市场信息消融配置（收盘线，方法学上限对照） | 67.93% | 14.33 | — | — |
 
 ## 目录结构
 
 ```
-nba-predict/
-├── nba-predict-sql/          # 数据库脚本
-│   └── init.sql              # 建表和初始化数据
-├── nba-predict-backend/      # SpringBoot后端
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── java/com/nba/predict/
-│   │   │   │   ├── config/       # 配置类
-│   │   │   │   ├── controller/   # 控制器
-│   │   │   │   ├── service/      # 服务层
-│   │   │   │   ├── mapper/       # MyBatis映射
-│   │   │   │   ├── entity/       # 实体类
-│   │   │   │   ├── common/       # 公共类
-│   │   │   │   ├── exception/    # 异常处理
-│   │   │   │   └── util/         # 工具类
-│   │   │   └── resources/
-│   │   │       └── application.yml
-│   │   └── test/
-│   └── pom.xml
-├── nba-predict-algorithm/    # Python算法层
-│   ├── app/
-│   │   ├── api/              # API路由
-│   │   ├── core/             # 核心配置
-│   │   ├── models/           # 数据模型
-│   │   ├── services/         # 业务服务
-│   │   └── utils/            # 工具函数
-│   ├── config/               # 配置文件
-│   ├── data/                 # 数据目录
-│   ├── logs/                 # 日志目录
-│   ├── tests/                # 测试文件
-│   ├── main.py               # 入口文件
-│   └── requirements.txt
-├── nba-predict-frontend/     # Vue3前端
-│   ├── src/
-│   │   ├── api/              # API调用
-│   │   ├── assets/           # 静态资源
-│   │   ├── components/       # 公共组件
-│   │   ├── layouts/          # 布局组件
-│   │   ├── router/           # 路由配置
-│   │   ├── stores/           # 状态管理
-│   │   ├── styles/           # 样式文件
-│   │   ├── utils/            # 工具函数
-│   │   └── views/            # 页面组件
-│   ├── public/
-│   ├── package.json
-│   └── vite.config.js
-└── README.md
+Project/
+├── nba-predict-frontend/     Vue3 前端（Vite，开发端口 3000）
+├── nba-predict-backend/      Spring Boot 后端（端口 8080，context-path /api）
+├── nba-predict-algorithm/    Python FastAPI 算法服务（端口 8000）
+│   ├── app/                  api / services / db / models / core / constants
+│   ├── scripts/              数据采集、训练、回测、导入脚本
+│   └── data/                 模型文件与缓存数据
+├── nba-predict-sql/          MySQL 初始化脚本与备份
+├── scripts/                  压测与运维辅助脚本
+├── docs/                     竞品分析、交互原型
+├── CLAUDE.md                 开发指南与防复发红线
+├── 项目计划书.md             最终项目规划（依据开题报告）
+├── 代码架构.md               系统架构与模块设计
+├── 改进方案.md               待实现功能详细设计与实施顺序
+└── resolve.md                技术总结、问题与修复记录
 ```
 
 ## 环境要求
 
 | 组件 | 版本 |
-|------|------|
-| JDK | 17+ |
+|---|---|
+| JDK | 21+（本项目使用 JDK 23 构建，pom 已开启注解处理 `maven.compiler.proc=full`） |
 | Maven | 3.8+ |
-| Python | 3.10+ |
+| Python | 3.11 |
 | Node.js | 18+ |
-| MySQL | 8.0+ |
+| MySQL | 8.0 |
+| Redis | 可选（缓存；未配置时功能降级） |
 
 ## 快速开始
 
-### 1. 数据库初始化
+**0. 准备环境变量**（禁止把口令写进代码仓库）
+
+- 算法层：复制 `nba-predict-algorithm/.env.example` 为 `.env`，填写 `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME`、`API_HOST/API_PORT`。
+- 后端：设置 `DB_PASSWORD`、`JWT_SECRET`、`ADMIN_PASSWORD`、`USER_PASSWORD`（按需设置 `REDIS_HOST/REDIS_PORT/REDIS_PASSWORD`）。
+
+**1. 初始化数据库**（动库前先备份）
 
 ```bash
-# 登录MySQL
-mysql -u root -p
-
-# 执行初始化脚本
-source nba-predict-sql/init.sql
+# init.sql 建立基础表（15 张）；当前库完整 schema 共 20 张业务表
+mysql -u root -p < nba-predict-sql/init.sql
+mysql -u root -p nba_predict < nba-predict-sql/18_quartz_and_observability.sql   # 任务锁 + 远程调用日志表
+mysql -u root -p nba_predict < nba-predict-sql/19_community_features.sql        # 论坛/用户预测/评分/积分/关注 + sys_user.status（幂等）
+# 其余表（sys_user、injury_record、player_roster 等）见 nba-predict-sql 备份脚本或从现有 nba_predict 库导出
 ```
 
-### 2. 启动后端
-
-```bash
-cd nba-predict-backend
-
-# 修改数据库配置
-# vim src/main/resources/application.yml
-
-# 编译运行
-mvn clean package
-java -jar target/nba-predict-backend-1.0.0.jar
-```
-
-### 3. 启动算法层
+**2. 启动算法服务**
 
 ```bash
 cd nba-predict-algorithm
-
-# 创建虚拟环境
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-# 安装依赖
+python -m venv venv && venv\Scripts\activate      # Git Bash: source venv/Scripts/activate
 pip install -r requirements.txt
-
-# 启动服务
-python main.py
+python main.py                                     # http://localhost:8000 ，/docs 查看接口文档
 ```
 
-### 4. 启动前端
+**3. 启动后端**
+
+```bash
+cd nba-predict-backend
+mvn clean package -DskipTests
+java -jar target/nba-predict-backend-1.0.0.jar     # http://localhost:8080/api
+```
+
+**4. 启动前端**
 
 ```bash
 cd nba-predict-frontend
-
-# 安装依赖
 npm install
-
-# 启动开发服务器
-npm run dev
+npm run dev                                        # http://localhost:3000
 ```
 
-### 5. 访问系统
+启动顺序：MySQL → Python 算法服务 → Spring Boot → 前端。
 
-- 前端: http://localhost:3000
-- 后端API: http://localhost:8080/api
-- 算法层API: http://localhost:8000
-- API文档: http://localhost:8000/docs
+## 功能现状
 
-## 核心功能
+截至 2026-12-20，21 项规划功能均已补齐实现并通过验收脚本（`scripts/verify_community_features.py` 66 项检查全部 PASS）：
 
-### 球员预测
-- KMeans聚类分类（7大类）
-- 多维度系数计算（全明星、老将、伤病等）
-- 预测区间输出（拉胯/常规/爆发）
+- **已实现**：赛程浏览、比赛详情、球队数据、球员数据、比赛预测、预测分析报告、预测记录、注册登录（JWT + 统一鉴权拦截器）、市场数据管理、赛果回填与校准（含前端弹窗）、用户预测、个人中心、论坛交流、积分排行榜、球员评分、球队球员维护、用户管理、论坛管理、评分管理、积分记录清理、系统设置；另含统计分析页与定时任务管理页。
+- **待完善（数据依赖）**：分距离段投篮数据（`team_shooting_zones`）、`WS/BPM/VORP` 真实值、身高体重回填——basketball-reference 当前返回 Cloudflare 质询页（直连与代理均为 403），需质询解除后重跑 `fetch_team_shooting.py` / `fetch_bbref_seasons.py`；数据源五维评分与线上特征口径统一列为 P2。
+- 执行记录见《改进方案》第 0.14 节；前端页面冒烟脚本 `scripts/ui_smoke_test.py`（14 个页面 0 Console 错误），截图输出到 `桌面/论文/_work/screenshots_real/`。
 
-### 球队预测
-- 球队风格分类（3防4攻）
-- 克制关系分析
-- 双版本预测（纯系统 vs 融合）
+## 数据源
 
-### 赔率管理
-- 多数据源采集（球探网、Covers等）
-- 数据源评估（MAE、校准度等5维度）
-- 自动切换机制
+| 数据 | 来源 |
+|---|---|
+| 比赛记录（10 赛季：2016-17 至 2025-26） | ESPN 赛事接口（`scripts/fetch_espn_games.py`） |
+| 球员 / 球队赛季基础与高阶数据、名单 | Basketball-Reference（`scripts/fetch_bbref_seasons.py`，需 curl 子进程 + 本地代理） |
+| 伤病报告 | ESPN injuries API（`scripts/fetch_injury_report.py`） |
+| 历史赔率 | Kaggle 公开数据集（`scripts/import_kaggle_odds.py`） |
 
-### 数据看板
-- 预测误差统计
-- 数据源评分对比
-- 球员稳定性趋势
+> stats.nba.com 已被拦截，不再作为数据源。
 
-## 系数初始值
+## 文档导航
 
-| 系数 | 范围 | 初始值 |
-|------|------|--------|
-| 全明星系数 | 1.00~1.40 | 1.20 |
-| 老将系数 | 0.80~0.95 | 0.875 |
-| 伤病系数 | 0.70~1.00 | 0.85 |
-| 关键球系数 | 0.70~1.30 | 1.00 |
-| 主场系数 | 1.03~1.08 | 1.055 |
-| 疲劳系数 | 0.92~1.00 | 0.96 |
-| 赔率权重 | 0~30% | 20% |
-
-## 开发说明
-
-- 前端: Vue3 + Element Plus + ECharts
-- 后端: SpringBoot 3.2 + MyBatis-Plus
-- 算法: Python + FastAPI + Pandas + Scikit-learn
-- 数据库: MySQL 8.0
+| 文档 | 说明 |
+|---|---|
+| `项目计划书.md` | 最终项目规划（以开题报告为基线，含目标、研究内容、技术路线、进度） |
+| `代码架构.md` | 系统架构、前后端与算法层设计、数据库与通信约定 |
+| `改进方案.md` | 待实现功能的详细设计、表结构、实施顺序与验收清单 |
+| `resolve.md` | 技术总结、问题与修复记录（历史口径；最新指标以论文证据表为准） |
+| `docs/竞品分析.md` | 行业对标与竞品分析 |
+| `docs/prototype/README.md` | 交互原型说明 |
+| `CLAUDE.md` | 开发指南与防复发红线（字段命名、代理、TDZ/HMR、数据源规则等） |
 
 ## 注意事项
 
-1. 首次运行需先初始化数据库
-2. 算法层需要单独启动
-3. 赔率采集需要配置数据源
-4. 预测精度依赖历史数据量
-
-## License
-
-MIT
+1. 动库前必须 `mysqldump`；写库脚本需幂等可重跑。
+2. 新数据源接入前先测队名匹配率（断言 30 队全匹配），抓取后做数量断言。
+3. 赛季常量统一用 `app/constants.py` 的 `SEASONS` / `CURRENT_SEASON`，禁止硬编码赛季。
+4. Windows 下 uvicorn 热重载与 Vite HMR 对新文件不可靠，改动后直接重启服务并用接口 / `npm run build` 验证。

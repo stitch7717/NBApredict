@@ -90,6 +90,8 @@
               <AbilityRadar
                 :dimensions="abilityDimensions"
                 :values="abilityValues"
+                :percentiles="abilityPercentiles"
+                :benchmark-values="abilityBenchmark"
                 :color="radarColor"
                 :height="280"
               />
@@ -260,6 +262,22 @@ const abilityValues = computed(() => {
   ]
 })
 
+const abilityPercentiles = ref(null)
+const abilityBenchmark = ref(null)
+
+const loadAbilityPercentiles = async () => {
+  try {
+    const res = await dataApi.getTeamPercentiles(teamId.value, season.value)
+    const body = res.data || res
+    abilityPercentiles.value = body.percentiles || null
+    abilityBenchmark.value = body.benchmark || null
+  } catch (e) {
+    console.error('加载球队能力百分位失败', e)
+    abilityPercentiles.value = null
+    abilityBenchmark.value = null
+  }
+}
+
 const radarColor = computed(() => teamPrimaryColor(team.value?.abbreviation || ''))
 
 const statItems = computed(() => {
@@ -312,6 +330,7 @@ const loadTeamDetail = async () => {
       seasonOptions.value.push(season.value)
     }
     loadRoster()
+    loadAbilityPercentiles()
   } catch (e) {
     console.error('加载球队详情失败', e)
     team.value = null

@@ -1,0 +1,127 @@
+{
+  "source": "2026-12-20 重跑（论文《03-证据追溯表》N09–N11、N18）",
+  "summary": {
+    "model": "Ridge (alpha=1.0)",
+    "validSamples": 12062,
+    "validationSamples": 10832,
+    "totalGames": 12852,
+    "seasons": 10,
+    "accuracy": 0.6521,
+    "maeTotal": 15.05,
+    "maeDiff": 10.87,
+    "brier": 0.2189,
+    "baselineHome": 0.5618,
+    "oddsBaseline": 0.676,
+    "oddsFusionAccuracy": 0.6793,
+    "oddsFusionMaeTotal": 14.33
+  },
+  "seasons": [
+    {
+      "season": "2017-18",
+      "n": 1232,
+      "accuracy": 0.6542,
+      "maeTotal": 15.03,
+      "brier": 0.2191
+    },
+    {
+      "season": "2018-19",
+      "n": 1233,
+      "accuracy": 0.6513,
+      "maeTotal": 15.47,
+      "brier": 0.217
+    },
+    {
+      "season": "2019-20",
+      "n": 1066,
+      "accuracy": 0.6473,
+      "maeTotal": 15.11,
+      "brier": 0.2212
+    },
+    {
+      "season": "2020-21",
+      "n": 1091,
+      "accuracy": 0.6315,
+      "maeTotal": 14.97,
+      "brier": 0.2261
+    },
+    {
+      "season": "2021-22",
+      "n": 1245,
+      "accuracy": 0.6506,
+      "maeTotal": 14.74,
+      "brier": 0.2242
+    },
+    {
+      "season": "2022-23",
+      "n": 1241,
+      "accuracy": 0.6221,
+      "maeTotal": 14.95,
+      "brier": 0.2299
+    },
+    {
+      "season": "2023-24",
+      "n": 1238,
+      "accuracy": 0.6486,
+      "maeTotal": 15.03,
+      "brier": 0.2128
+    },
+    {
+      "season": "2024-25",
+      "n": 1243,
+      "accuracy": 0.6613,
+      "maeTotal": 14.73,
+      "brier": 0.2134
+    },
+    {
+      "season": "2025-26",
+      "n": 1243,
+      "accuracy": 0.6991,
+      "maeTotal": 15.39,
+      "brier": 0.2075
+    }
+  ],
+  "ablation": [
+    {
+      "layer": "L1 基础得分",
+      "dimensions": 4,
+      "accuracy": 0.6485,
+      "maeTotal": 15.3
+    },
+    {
+      "layer": "L2 +赛季战绩",
+      "dimensions": 6,
+      "accuracy": 0.6506,
+      "maeTotal": 15.31
+    },
+    {
+      "layer": "L3 +近期状态",
+      "dimensions": 10,
+      "accuracy": 0.655,
+      "maeTotal": 15.1
+    },
+    {
+      "layer": "L4 +净效率节奏",
+      "dimensions": 14,
+      "accuracy": 0.6536,
+      "maeTotal": 15.1
+    },
+    {
+      "layer": "L5 +主客场差分",
+      "dimensions": 15,
+      "accuracy": 0.6544,
+      "maeTotal": 15.1
+    },
+    {
+      "layer": "L6 +场景标志",
+      "dimensions": 16,
+      "accuracy": 0.6521,
+      "maeTotal": 15.05
+    },
+    {
+      "layer": "L7 +市场信息",
+      "dimensions": 18,
+      "accuracy": 0.6793,
+      "maeTotal": 14.33
+    }
+  ]
+}

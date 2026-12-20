@@ -1,5 +1,7 @@
 # NBA 比赛预测系统 -- 后端技术总结报告
 
+> **归档说明（2026-12-20 整理）**：本文档是 2026-05 至 2026-08 开发期间的技术总结与问题记录合集，由原 `resolve.md` 与 `solve.md` 合并而成。文中第一～九章的数据规模（4 赛季 / 30 特征 / 68.7% 等）与数据源（nba_api）为当时版本的口径；最终系统口径（10 赛季、16 维 Ridge、65.21%、ESPN + Basketball-Reference 数据源、用户体系与 Quartz 任务等）以《项目计划书》《代码架构》和论文《03-证据追溯表》为准。第十～十七节保留各阶段问题与演化过程，14.8 节的防复发红线仍然有效。
+
 ## 一、项目概述
 
 本项目是一个基于机器学习的 NBA 比赛胜负与比分预测系统，采用前后端分离 + 微服务架构：
@@ -3127,7 +3129,7 @@ nba-predict-frontend/src/stores/{team,config}.js
 nba-predict-frontend/src/constants/index.js
 nba-predict-frontend/src/composables/useChart.js
 nba-predict-frontend/public/favicon.svg
-.claude/PRPs/reviews/final-verification.md
+.claude/PRPs/reviews/final-verification.md（已合并至本文档，原文件已删除）
 ```
 
 ### 12.7 待后续改进
@@ -3349,6 +3351,39 @@ def _calc_win_probability(self, predict_diff: int) -> float:
 
 效果：分差 0 → 50%，分差 ±5 → 67%/33%，分差 ±10 → 81%/19%，分差 ±15 → 90%/10%。
 
+#### 13.2.4 交手记录接口 500
+
+**问题描述：**
+
+`GET /api/team/battle/record?teamId1=2&teamId2=3` 返回 500。
+
+**根因：**
+
+- 路径不存在：后端实际端点是 `GameRecordController` 的 `/game/battle`；
+- 参数名不对：前端传 `teamId1/teamId2`，后端期望 `team1Id/team2Id`。
+
+**解决方案：**
+
+- `api/index.js`：`teamApi.getBattleRecord` 路径改为 `/game/battle`；
+- `predict/index.vue`：参数名 `teamId1` → `team1Id`。
+
+#### 13.2.5 所有比赛胜率接近 50%（早期版本）
+
+**问题描述：**
+
+强队与弱队的预测胜率几乎相同，无法拉开差距。
+
+**根因：**
+
+1. `_calc_win_probability` 使用 `net_rating` 字段，该字段不在数据库中（是 Python 运行时计算字段，通常为 null）；
+2. log5 除数 400 对 NBA 净效率值（约 ±15）来说太大，净效率差 10 分只影响约 1%。
+
+**解决方案：**
+
+1. 改用真实 DB 字段 `offensive_rating - defensive_rating` 计算净效率；
+2. 加入 `win_percentage` 差加权；
+3. sigmoid 除数从 400 降到 12（后续版本统一为从预测分差直接推导，除数 7，见 13.2.3）。
+
 ### 13.3 Vue 前端问题
 
 #### 13.3.1 首页白屏
@@ -3428,6 +3463,20 @@ result.predictHomeScore
 
 此问题在全项目 5 处字段上重复出现（homeWinProb、predictHomeScore、predictAwayScore、predictTotalScore、predictScoreDiff），均已修复。
 
+#### 13.3.4 球员数据表格无数据
+
+**问题描述：**
+
+球员列表表格空白。
+
+**根因：**
+
+Python 返回 snake_case 字段（如 `points_per_game`），Vue 表格列 `prop="pointsPerGame"`（驼峰）不匹配。
+
+**解决方案：**
+
+`players/index.vue` 新增 `toCamel()` 映射函数，在 `loadPlayers()` 中把 API 响应的蛇形键转为驼峰键。
+
 ### 13.4 环境配置问题
 
 #### 13.4.1 数据库密码导致本地启动失败
@@ -3467,6 +3516,13 @@ scss: {
   api: 'modern',   // Vite 5.1 支持的值（5.4+ 才支持 'modern-compiler'）
 }
 ```
+
+### 13.5 核心教训
+
+1. **字段名不一致是最大坑**：Python（snake_case）→ Java（Map 原样传递）→ 前端（camelCase）三层传递，每层都可能打破命名约定。
+2. **不要在 Controller 类上使用 `@Validated`**：Spring AOP 代理与 MVC 请求映射冲突，间歇性 NPE 难以排查。
+3. **`baseURL: '/api'` 的 axios 实例不要用于调用其他服务**：创建独立的请求实例，各走各的代理。
+4. **新页面先看 Console**：TDZ 错误是白屏的常见原因，函数定义放在 `ref()` 前面即可。
 
 ## 十四、数据源封禁事件复盘（2026 年 8 月 14 日补记）
 

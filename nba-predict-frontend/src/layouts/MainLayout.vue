@@ -83,7 +83,8 @@ import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   HomeFilled, User, Trophy, TrendCharts, Setting, Bell, FullScreen,
-  Money, Document
+  Money, Document, ChatDotRound, UserFilled, DataAnalysis, Medal,
+  Management, Timer
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 
@@ -97,12 +98,18 @@ const baseMenuItems = [
   { path: '/predict', label: '比赛预测', icon: TrendCharts },
   { path: '/players', label: '球员数据', icon: User },
   { path: '/teams', label: '球队数据', icon: Trophy },
+  { path: '/forum', label: '论坛交流', icon: ChatDotRound },
+  { path: '/leaderboard', label: '积分排行榜', icon: Medal },
+  { path: '/profile', label: '个人中心', icon: UserFilled },
+  { path: '/stats', label: '统计分析', icon: DataAnalysis },
 ]
 
 // 管理员专属菜单
 const adminMenuItems = [
   { path: '/odds', label: '赔率管理', icon: Money },
   { path: '/record', label: '预测记录', icon: Document },
+  { path: '/admin', label: '后台管理', icon: Management },
+  { path: '/task', label: '定时任务', icon: Timer },
   { path: '/settings', label: '系统设置', icon: Setting },
 ]
 

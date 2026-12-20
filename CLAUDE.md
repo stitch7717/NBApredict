@@ -1,5 +1,17 @@
 # NBA 预测系统 — 开发指南
 
+## 项目文档（每类仅保留一份）
+
+| 文档 | 内容 |
+|---|---|
+| `README.md` | 项目总览、快速开始、功能现状 |
+| `项目计划书.md` | 最终项目规划（依据开题报告整理） |
+| `代码架构.md` | 系统架构、模块与接口设计 |
+| `改进方案.md` | 待实现功能详细设计与实施顺序 |
+| `resolve.md` | 技术总结、问题与修复记录（历史口径；最新指标以论文证据表为准） |
+| `docs/竞品分析.md` | 竞品分析 |
+| `docs/prototype/README.md` | 交互原型说明 |
+
 ## 防复发红线（历史重复错误，详见 resolve.md 14.8）
 
 1. **动库前必 mysqldump**（曾两次误删 game_record）
@@ -76,10 +88,14 @@ Vite DevServer (:3000)
 
 ### 双角色权限
 
-- Pinia `stores/user.js`（role: null | 'guest' | 'admin'，localStorage 持久化，无密码）
-- 路由守卫在 `router/index.js`：未选身份 → `/entry`；guest 访问 `ADMIN_ROUTES`（/settings /odds /record）→ 跳首页
+- 入口页 `views/entry/index.vue`：先选身份（访客 / 管理员），再登录；访客可注册，**管理员不开放注册**（由 `UserDataInitializer` 初始化）
+- 认证：后端 `AuthController`（`/auth/register`、`/auth/login`）+ `UserServiceImpl`（BCrypt 口令哈希）+ `JwtUtil`（JWT）；口令与密钥走环境变量，不写进仓库
+- 前端 Pinia `stores/user.js`：`role: null | 'guest' | 'admin'` + `token` + `userInfo`，持久化在 localStorage（`nba-predict-role` / `nba-predict-token` / `nba-predict-user`）；`request` 拦截器自动携带 `Authorization: Bearer <token>`
+- 路由守卫在 `router/index.js`：未选身份 → `/entry`；guest 访问 `ADMIN_ROUTES`（/settings /odds /record /admin /task）→ 跳首页
 - 守卫直接读 `localStorage.getItem('nba-predict-role')`，**不要**在 router 里 `useUserStore()`（循环依赖）
 - MainLayout 菜单按角色过滤；新增管理页要同时加进 `adminMenuItems` 和 `ADMIN_ROUTES`
+- **统一鉴权已实现**：`config/AuthInterceptor` + `common/UserContext` + `config/WebConfig`——无令牌 401、普通用户访问管理路径（`/record/**`、`/odds/**`、`/datasource/**`、`/config/update`、`/task/log|jobs|trigger|pause|resume|cron`、`/admin/**`）403、禁用账号登录拒绝；`/uploads/**` 映射到 `app.upload.dir`（默认 `./uploads`），上传图片 URL 形如 `/api/uploads/forum/yyyyMMdd/xxx.jpg`
+- **新增模块**：论坛（`ForumController`/`ForumService`/`FileStorageService`/`SensitiveWordFilter`）、用户预测与积分（`PredictionController`/`PointController`/`LeaderboardController`，结算在每日 03:00 数据更新任务之后执行，另有 `POST /api/admin/prediction/settle`）、评分（`PlayerRatingController`）、统计（`StatsController`）、个人中心（`UserController`）、后台管理（`/admin/**`）。验收脚本：`scripts/verify_community_features.py`、`scripts/ui_smoke_test.py`
 - 已删除页面：系列赛（series）、数据看板（dashboard）——不要引用
 
 ### 系数体系现状（v2 后）
@@ -95,9 +111,9 @@ Vite DevServer (:3000)
 - API 只返回队名时，用 `teamAbbrOf(队名)`（`@/constants/teams`）解析缩写，支持中英文名
 - 队标+队名组合布局用全局类 `.team-cell`，对阵 vs 分隔符用 `.matchup-vs`
 
-## 数据源（2026-08 变更：stats.nba.com 已封锁）
+## 数据源（2026-08 变更：stats.nba.com 已不可用）
 
-**stats.nba.com 官方 API 已被 Akamai 完全封锁**（2026 年新增 OAUTH2 认证 + 浏览器指纹检测，nba_api 库、cookie 复用、浏览器 fetch 均被拒）。现行数据源：
+**stats.nba.com 官方接口已无法访问**（请求返回拦截页面；直连、cookie 预热、Playwright、浏览器同源 fetch、升级 nba_api 等方式均未恢复，详见 resolve.md 14.4）。现行数据源：
 
 | 数据 | 来源 | 脚本 |
 |------|------|------|
@@ -112,17 +128,19 @@ Vite DevServer (:3000)
 - 数据页列名坑：`Tm` 列已改名 `Team`；战绩表第一列是分区名表头、数据是全名带 `*`（用 `team_id_of()` 尾词匹配）
 
 **赔率数据现状**：
-- `odds_data` 18,852 条全部来自 `scripts/import_kaggle_odds.py`（Kaggle 2025-26 赛季，最晚 2026-06-13 总决赛；8 月休赛期无新数据）
+- `odds_data` 约 1.28 万条（2026-12-20 核对 12,848 条，覆盖 2016-10-25 至 2026-06-13，均可与 `game_record.game_id` 连接），全部来自 `scripts/import_kaggle_odds.py`（Kaggle 公开数据集）
 - `data_quality` 全是导入时静态盖章的 `NORMAL`——真实质量评级（赔率 vs 赛果校准对比）链路未建
 - 部分场次缺胜负赔率（只有盘口）→ 前端显示 `-`、隐含概率回退 50%（无信息先验）
 - 美国式赔率：负数=热门（-1100 下注 $1100 赢 $100），正数=冷门（+700 下注 $100 赢 $700）
 
 ## 预测算法
 
+- 模型：16 维特征（6 层，Mode B 口径）→ 主客队各一个 Ridge 回归（α=1.0，`data/ridge_model.json`）→ 分差 → 胜率
 - 胜率：`1 / (1 + e^(-diff/7))`，直接从预测分差推导
 - 比分：Ridge 模型优先，降级用手调系数
 - 场景：只保留"常规赛"/"季后赛"，无"关键战"
 - 净效率 = offensive_rating - defensive_rating（两个字段都在 DB 中）
+- 回测口径：9 折走查式（10,832 场），Ridge 胜率准确率 65.21%；线上接口读取 `team_data` 赛季汇总，与回测滚动口径不同（待统一）
 
 ## 数据库关键字段
 
@@ -135,4 +153,4 @@ Vite DevServer (:3000)
 
 注意：player_data 唯一键是 (player_id, season)——被交易球员只有一行（TOT 汇总）。per/bpm/vorp/win_shares 来自 bbref（官方 API 无此数据）。
 
-注意：player.position **无真实数据**——fetch_nba_data.py 的 commonallplayers 接口不含位置字段；库中 477 个"有值"的是 seed_realistic_data.py `random.choice` 随机生成的假值，412 人为空。用户计划后续自行补数据，补之前位置筛选结果不可信。百分比字段存储为小数（0.471），前端 formatPct 统一 ×100 显示。
+注意：player.position **无真实数据**——fetch_nba_data.py 的 commonallplayers 接口不含位置字段；库中早期部分"有值"记录是 seed_realistic_data.py `random.choice` 随机生成的假值，其余大量为空。补数据之前位置筛选结果不可信。百分比字段存储为小数（0.471），前端 formatPct 统一 ×100 显示。

@@ -58,6 +58,9 @@ public class UserServiceImpl implements UserService {
         if (user == null || !BCrypt.checkpw(request.password(), user.getPasswordHash())) {
             throw new BusinessException(ResultCode.LOGIN_FAILED);
         }
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            throw new BusinessException(ResultCode.ACCOUNT_DISABLED);
+        }
         if (StrUtil.isNotBlank(request.role())
                 && !request.role().equalsIgnoreCase(user.getRole())) {
             throw new BusinessException(ResultCode.ROLE_MISMATCH);

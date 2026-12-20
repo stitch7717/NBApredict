@@ -98,6 +98,49 @@ const routes = [
         component: () => import('@/views/record/index.vue'),
         meta: { title: '预测记录' },
       },
+      // === 冲刺新增页面 ===
+      {
+        path: 'forum',
+        name: 'Forum',
+        component: () => import('@/views/forum/index.vue'),
+        meta: { title: '论坛交流' },
+      },
+      {
+        path: 'forum/:postId',
+        name: 'ForumDetail',
+        component: () => import('@/views/forum/detail.vue'),
+        meta: { title: '帖子详情' },
+      },
+      {
+        path: 'leaderboard',
+        name: 'Leaderboard',
+        component: () => import('@/views/leaderboard/index.vue'),
+        meta: { title: '积分排行榜' },
+      },
+      {
+        path: 'profile',
+        name: 'Profile',
+        component: () => import('@/views/profile/index.vue'),
+        meta: { title: '个人中心' },
+      },
+      {
+        path: 'stats',
+        name: 'Stats',
+        component: () => import('@/views/stats/index.vue'),
+        meta: { title: '统计分析' },
+      },
+      {
+        path: 'admin',
+        name: 'Admin',
+        component: () => import('@/views/admin/index.vue'),
+        meta: { title: '后台管理' },
+      },
+      {
+        path: 'task',
+        name: 'Task',
+        component: () => import('@/views/task/index.vue'),
+        meta: { title: '定时任务' },
+      },
     ],
   },
 ]
@@ -108,7 +151,7 @@ const router = createRouter({
 })
 
 // 管理员专属路由
-const ADMIN_ROUTES = ['/settings', '/odds', '/record']
+const ADMIN_ROUTES = ['/settings', '/odds', '/record', '/admin', '/task']
 
 router.beforeEach((to, from, next) => {
   document.title = `${to.meta.title || 'NBA预测系统'} - NBA预测系统`

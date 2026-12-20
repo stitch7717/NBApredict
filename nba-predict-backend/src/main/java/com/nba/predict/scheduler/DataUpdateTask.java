@@ -1,6 +1,7 @@
 package com.nba.predict.scheduler;
 
 import com.nba.predict.common.cache.RedisCacheService;
+import com.nba.predict.service.UserPredictionService;
 import com.nba.predict.util.HttpUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,8 +28,9 @@ public class DataUpdateTask {
     private final HttpUtil httpUtil;
     private final TaskRunner taskRunner;
     private final RedisCacheService cacheService;
+    private final UserPredictionService userPredictionService;
 
-    /** 每日 03:00：更新球员/球队基础数据 */
+    /** 每日 03:00：更新球员/球队基础数据（随后顺带结算用户预测，不新增第 6 个 Quartz 任务） */
     public boolean updatePlayerAndTeamData(String triggerType, String owner) {
         return taskRunner.run(TASK_PLAYER_TEAM, "DATA_UPDATE", triggerType, owner, () -> {
             Map<String, Object> request = new HashMap<>();
@@ -38,6 +40,13 @@ public class DataUpdateTask {
             cacheService.evictByPrefix("team:detail:");
             cacheService.evictByPrefix("game:detail:");
             cacheService.evictByPrefix("battle:record:");
+            try {
+                Map<String, Object> settled = userPredictionService.settleAll();
+                log.info("随数据更新执行用户预测结算: {}", settled);
+            } catch (Exception e) {
+                // 结算失败不影响数据更新任务本身
+                log.warn("用户预测结算失败（不影响数据更新）: {}", e.getMessage());
+            }
             return response;
         });
     }

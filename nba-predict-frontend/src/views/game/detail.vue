@@ -83,13 +83,13 @@
               <div class="score-display">
                 <div class="team-score team-score--home">
                   <div class="ts-name"><TeamLogo :abbr="homeTeam?.abbreviation || ''" :size="28" /> {{ predictResult.homeTeamName || predictResult.home_team_name || '主队' }}</div>
-                  <div class="ts-score">{{ predictResult.predictHomeScore || predictResult.home_score || '-' }}</div>
+                  <div class="ts-score">{{ (predictResult.predictHomeScore ?? predictResult.predict_home_score ?? predictResult.home_score ?? '-') }}</div>
                   <div class="ts-label">预测得分</div>
                 </div>
                 <div class="ts-vs">VS</div>
                 <div class="team-score team-score--away">
                   <div class="ts-name"><TeamLogo :abbr="awayTeam?.abbreviation || ''" :size="28" /> {{ predictResult.awayTeamName || predictResult.away_team_name || '客队' }}</div>
-                  <div class="ts-score">{{ predictResult.predictAwayScore || predictResult.away_score || '-' }}</div>
+                  <div class="ts-score">{{ (predictResult.predictAwayScore ?? predictResult.predict_away_score ?? predictResult.away_score ?? '-') }}</div>
                   <div class="ts-label">预测得分</div>
                 </div>
               </div>
@@ -99,7 +99,7 @@
                 <div class="summary-stat">
                   <div class="summary-label">预测总分</div>
                   <div class="summary-value">
-                    {{ predictResult.predictTotalScore || predictResult.total_score || '-' }}
+                    {{ (predictResult.predictTotalScore ?? predictResult.predict_total_score ?? predictResult.total_score ?? '-') }}
                   </div>
                 </div>
                 <div class="summary-stat">
@@ -123,17 +123,17 @@
                 </div>
                 <el-descriptions :column="3" border class="dark-descriptions">
                   <el-descriptions-item label="主队得分">
-                    <span class="predict-val">{{ predictResult.predictHomeScore || predictResult.home_score || '-' }}</span>
+                    <span class="predict-val">{{ (predictResult.predictHomeScore ?? predictResult.predict_home_score ?? predictResult.home_score ?? '-') }}</span>
                     <el-icon class="arrow-icon"><ArrowRight /></el-icon>
                     <span class="actual-val">{{ game.homeScore }}</span>
                   </el-descriptions-item>
                   <el-descriptions-item label="客队得分">
-                    <span class="predict-val">{{ predictResult.predictAwayScore || predictResult.away_score || '-' }}</span>
+                    <span class="predict-val">{{ (predictResult.predictAwayScore ?? predictResult.predict_away_score ?? predictResult.away_score ?? '-') }}</span>
                     <el-icon class="arrow-icon"><ArrowRight /></el-icon>
                     <span class="actual-val">{{ game.awayScore }}</span>
                   </el-descriptions-item>
                   <el-descriptions-item label="总分">
-                    <span class="predict-val">{{ predictResult.predictTotalScore || predictResult.total_score || '-' }}</span>
+                    <span class="predict-val">{{ (predictResult.predictTotalScore ?? predictResult.predict_total_score ?? predictResult.total_score ?? '-') }}</span>
                     <el-icon class="arrow-icon"><ArrowRight /></el-icon>
                     <span class="actual-val">{{ (game.homeScore || 0) + (game.awayScore || 0) }}</span>
                   </el-descriptions-item>
@@ -148,6 +148,27 @@
               <el-button type="primary" style="margin-top:16px" :loading="predicting" @click="runPredict">
                 开始预测
               </el-button>
+            </div>
+
+            <!-- 用户预测 -->
+            <div class="user-predict-section">
+              <div class="up-header">
+                <span class="up-title">我的预测</span>
+                <span v-if="isFinished" class="up-hint">比赛已结束</span>
+                <span v-else-if="!isScheduled" class="up-hint">比赛进行中</span>
+              </div>
+              <div v-if="myPrediction" class="up-result">
+                <span>我的选择：<b>{{ myPrediction.pick === 'HOME' ? '主胜' : '客胜' }}</b></span>
+                <span v-if="myPrediction.result === 'PENDING'" class="neu-tag neu-tag--gray">待结算</span>
+                <span v-else-if="myPrediction.result === 'HIT'" class="neu-tag neu-tag--green">命中 +10</span>
+                <span v-else class="neu-tag neu-tag--red">未命中 −10</span>
+              </div>
+              <div v-else-if="isScheduled" class="up-actions">
+                <span class="up-hint">预测本场胜负：</span>
+                <el-button type="primary" :loading="predictionSubmitting" @click="submitUserPrediction('HOME')">主胜</el-button>
+                <el-button type="success" :loading="predictionSubmitting" @click="submitUserPrediction('AWAY')">客胜</el-button>
+              </div>
+              <div v-else class="up-hint">该比赛已开始或已结束，无法提交用户预测</div>
             </div>
           </el-tab-pane>
 
@@ -208,8 +229,67 @@
             </div>
           </el-tab-pane>
 
-          <!-- Tab 4: 赔率数据 -->
-          <el-tab-pane label="赔率数据" name="odds">
+          <!-- Tab 球员评分 -->
+          <el-tab-pane label="球员评分" name="rating">
+            <div v-if="!isFinished" class="empty-state" style="padding:24px">
+              <div class="empty-title">比赛结束后可评分</div>
+              <div class="empty-desc">请等待比赛结束再来为出场球员打分</div>
+            </div>
+            <div v-else v-loading="ratingLoading">
+              <div v-if="ratingData && !ratingData.degraded" class="rating-panels">
+                <div v-for="team in ratingTeams" :key="team.teamId" class="rating-team">
+                  <div class="rt-head">
+                    <TeamLogo :abbr="team.abbreviation || ''" :size="24" />
+                    <span class="rt-name">{{ team.teamName }}</span>
+                    <span v-if="teamMvpName(team)" class="mvp-tag">队内 MVP：{{ teamMvpName(team) }}</span>
+                  </div>
+                  <el-table :data="team.players || []" stripe class="dark-table" size="small">
+                    <el-table-column label="球员" min-width="160">
+                      <template #default="{ row }">
+                        <span class="player-name">{{ row.playerName }}</span>
+                        <span v-if="row.isGameMvp" class="mvp-tag mvp-tag--gold">全场 MVP</span>
+                        <span v-else-if="row.isTeamMvp" class="mvp-tag">队内 MVP</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="得分" width="60">
+                      <template #default="{ row }">{{ row.stats?.PTS ?? '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="篮板" width="60">
+                      <template #default="{ row }">{{ row.stats?.REB ?? '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="助攻" width="60">
+                      <template #default="{ row }">{{ row.stats?.AST ?? '-' }}</template>
+                    </el-table-column>
+                    <el-table-column label="均分" width="130">
+                      <template #default="{ row }">
+                        <span v-if="row.avgScore != null">{{ Number(row.avgScore).toFixed(1) }} 分（{{ row.ratingCount }}人）</span>
+                        <span v-else class="text-muted">暂无评分</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="我的评分" width="90">
+                      <template #default="{ row }">
+                        <span v-if="row.myStars != null">{{ row.myStars }} 星</span>
+                        <span v-else class="text-muted">-</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="80">
+                      <template #default="{ row }">
+                        <el-button v-if="row.playerId" link type="primary" size="small" @click="openRating(row)">评分</el-button>
+                        <span v-else class="text-muted">-</span>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </div>
+              <div v-else class="empty-state" style="padding:24px">
+                <div class="empty-title">暂无球员评分数据</div>
+                <div class="empty-desc">{{ ratingData?.degraded ? '算法服务不可用，请稍后重试' : '该比赛没有可评分的出场球员' }}</div>
+              </div>
+            </div>
+          </el-tab-pane>
+
+          <!-- Tab 4: 赔率数据（仅管理员可见） -->
+          <el-tab-pane v-if="userStore.isAdmin()" label="赔率数据" name="odds">
             <div v-loading="oddsLoading">
               <el-table v-if="oddsList.length" :data="oddsList" stripe style="width:100%">
                 <el-table-column label="主胜赔率">
@@ -263,6 +343,20 @@
         <el-button style="margin-top:16px" @click="router.push('/')">返回首页</el-button>
       </div>
     </div>
+
+    <!-- 球员评分弹窗 -->
+    <el-dialog v-model="ratingVisible" title="球员评分" width="420px">
+      <div class="rating-dialog-player">{{ ratingTarget?.playerName }}</div>
+      <div class="rating-star-row">
+        <el-rate v-model="ratingStars" :max="5" allow-half />
+        <span class="rating-score">{{ (ratingStars * 2).toFixed(1) }} 分</span>
+      </div>
+      <div class="rating-tip">0.5~5.0 星（可选半星），折算为 0~10 分（星级 × 2）</div>
+      <template #footer>
+        <el-button @click="ratingVisible = false">取消</el-button>
+        <el-button type="primary" :loading="ratingSubmitting" @click="submitRating">提交评分</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -271,9 +365,12 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { TrendCharts, Connection, User, Warning, ArrowRight } from '@element-plus/icons-vue'
-import { gameApi, teamApi, oddsApi } from '@/api'
+import { gameApi, teamApi, oddsApi, predictionApi, ratingApi } from '@/api'
 import { CURRENT_SEASON } from '@/constants'
 import { Money } from '@element-plus/icons-vue'
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
 
 const route = useRoute()
 const router = useRouter()
@@ -323,7 +420,9 @@ const loadGameDetail = async () => {
     if (game.value) {
       runPredict()
       loadBattleRecords()
-      loadOdds()
+      if (userStore.isAdmin()) loadOdds()
+      loadMyPrediction()
+      if (isFinished.value) loadRatings()
     }
   } catch (e) {
     console.error('加载比赛详情失败', e)
@@ -426,6 +525,92 @@ const loadBattleRecords = async () => {
     battleRecords.value = []
   } finally {
     battleLoading.value = false
+  }
+}
+
+// ---------------- 用户预测 ----------------
+const myPrediction = ref(null)
+const predictionSubmitting = ref(false)
+
+const isScheduled = computed(() => game.value?.status === STATUS.SCHEDULED)
+
+const loadMyPrediction = async () => {
+  if (!game.value) return
+  try {
+    const res = await predictionApi.byGame(game.value.gameId)
+    myPrediction.value = res.data || null
+  } catch (e) {
+    console.error('加载我的预测失败', e)
+  }
+}
+
+const submitUserPrediction = async (pick) => {
+  if (!game.value) return
+  predictionSubmitting.value = true
+  try {
+    await predictionApi.submit({ gameId: game.value.gameId, pick })
+    ElMessage.success(pick === 'HOME' ? '已提交：主胜' : '已提交：客胜')
+    await loadMyPrediction()
+  } catch (e) {
+    console.error('提交预测失败', e)
+  } finally {
+    predictionSubmitting.value = false
+  }
+}
+
+// ---------------- 球员评分 ----------------
+const ratingLoading = ref(false)
+const ratingData = ref(null)
+const ratingVisible = ref(false)
+const ratingTarget = ref(null)
+const ratingStars = ref(4)
+const ratingSubmitting = ref(false)
+
+const ratingTeams = computed(() => {
+  if (!ratingData.value) return []
+  return [ratingData.value.homeTeam, ratingData.value.awayTeam].filter(Boolean)
+})
+
+const teamMvpName = (team) => {
+  const p = (team.players || []).find(x => x.isTeamMvp)
+  return p ? p.playerName : ''
+}
+
+const loadRatings = async () => {
+  if (!game.value || !isFinished.value) return
+  ratingLoading.value = true
+  try {
+    const res = await ratingApi.byGame(game.value.gameId)
+    ratingData.value = res.data || null
+  } catch (e) {
+    console.error('加载球员评分失败', e)
+  } finally {
+    ratingLoading.value = false
+  }
+}
+
+const openRating = (player) => {
+  ratingTarget.value = player
+  ratingStars.value = player.myStars != null ? Number(player.myStars) : 4
+  ratingVisible.value = true
+}
+
+const submitRating = async () => {
+  if (!game.value || !ratingTarget.value?.playerId) return
+  ratingSubmitting.value = true
+  try {
+    await ratingApi.submit({
+      gameId: game.value.gameId,
+      playerId: ratingTarget.value.playerId,
+      stars: ratingStars.value,
+    })
+    ElMessage.success('评分成功')
+    ratingVisible.value = false
+    await loadRatings()
+  } catch (e) {
+    console.error('提交评分失败', e)
+  } finally {
+    ratingSubmitting.value = false
   }
 }
 
@@ -789,4 +974,42 @@ const formatDate = (dateStr) => {
   .header-team { min-width: 100px; }
   .score-display { gap: 24px; }
 }
+
+// 用户预测
+.user-predict-section {
+  margin-top: 24px;
+  padding: 16px 18px;
+  border-radius: $radius-md;
+  background: $bg-elevated;
+  border: 1px solid $border-dark;
+
+  .up-header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .up-title { font-size: 15px; font-weight: 700; color: $text-primary; }
+  .up-hint { font-size: 13px; color: $text-muted; }
+  .up-result { display: flex; align-items: center; gap: 14px; color: $text-secondary; font-size: 14px; }
+  .up-actions { display: flex; align-items: center; gap: 10px; }
+}
+
+// 球员评分
+.rating-panels { display: flex; flex-direction: column; gap: 18px; }
+.rating-team {
+  padding: 14px;
+  border-radius: $radius-md;
+  background: $bg-elevated;
+  border: 1px solid $border-dark;
+}
+.rt-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; color: $text-primary; font-weight: 600; }
+.rt-name { margin-right: auto; }
+.player-name { color: $text-dark; margin-right: 6px; font-weight: 600; }
+.mvp-tag {
+  display: inline-block; margin-left: 6px; padding: 1px 8px;
+  font-size: 11px; border-radius: 999px;
+  color: $color-warning; border: 1px solid $color-warning;
+  &.mvp-tag--gold { color: #FFD700; border-color: #FFD700; }
+}
+.rating-dialog-player { font-size: 16px; font-weight: 700; color: $text-primary; margin-bottom: 10px; }
+.rating-star-row { display: flex; align-items: center; gap: 14px; }
+.rating-score { font-size: 18px; font-weight: 700; color: $color-info; }
+.rating-tip { font-size: 12px; color: $text-muted; margin-top: 8px; }
+.text-muted { color: $text-muted; font-size: 12px; }
 </style>

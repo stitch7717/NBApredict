@@ -31,6 +31,9 @@ public class User {
     /** ADMIN | USER */
     private String role;
 
+    /** 账号状态：1 正常 / 0 禁用 */
+    private Integer status;
+
     private LocalDateTime createTime;
 
     private LocalDateTime updateTime;

@@ -95,6 +95,18 @@ public class RecordServiceImpl implements RecordService {
     public void calibrateRecord(Long predictId, Integer realPoints, Double realFgPct,
                                 Integer realHomeScore, Integer realAwayScore) {
         PredictRecord record = getRecordDetail(predictId);
+        if ("CALIBRATED".equals(record.getStatus())) {
+            throw new BusinessException(ResultCode.ALREADY_CALIBRATED);
+        }
+        if ((realHomeScore != null && realHomeScore < 0) || (realAwayScore != null && realAwayScore < 0)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "真实比分需为非负整数");
+        }
+        if (realPoints != null && realPoints < 0) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "真实得分需为非负数");
+        }
+        if (realHomeScore == null && realAwayScore == null && realPoints == null && realFgPct == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "请填写真实比分或真实得分");
+        }
 
         record.setRealPoints(realPoints);
         record.setRealFgPct(realFgPct);

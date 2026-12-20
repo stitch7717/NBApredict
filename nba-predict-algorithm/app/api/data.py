@@ -1,14 +1,34 @@
 """
 数据查询接口 — 供前端使用
 """
+import json
 from fastapi import APIRouter, Query
 from typing import Optional
 from datetime import date, timedelta
 
 from app.db.database import SessionLocal
 from app.db.models import Team, TeamData, Player, PlayerData, GameRecord, TeamShootingZone
+from config.settings import DATA_DIR
 
 router = APIRouter()
+
+_boxscore_cache = None
+
+
+def _load_boxscore_cache():
+    global _boxscore_cache
+    if _boxscore_cache is None:
+        path = DATA_DIR / "espn_cache" / "boxscore_cache.json"
+        if not path.exists():
+            _boxscore_cache = {}
+        else:
+            with open(path, encoding="utf-8") as f:
+                _boxscore_cache = json.load(f)
+    return _boxscore_cache
+
+
+def _norm_abbr(value: Optional[str]) -> str:
+    return (value or "").upper().replace(".", "").strip()
 
 
 @router.get("/teams", summary="球队列表")
@@ -480,3 +500,136 @@ def _player_data_dict(pd):
         "defensive_rating": pd.defensive_rating,
         "net_rating": pd.net_rating,
     }
+
+
+@router.get("/games/{game_id}/boxscore", summary="比赛球员技术统计（评分页签用）")
+async def get_game_boxscore(game_id: int):
+    """按 game_record.game_id 读取 boxscore 缓存中的两队出场球员，并与 player 表按姓名对齐 player_id。"""
+    with SessionLocal() as db:
+        game = db.query(GameRecord).filter(GameRecord.game_id == game_id).first()
+        if not game:
+            return {"error": "Game not found"}
+        home = db.query(Team).filter(Team.team_id == game.home_team_id).first()
+        away = db.query(Team).filter(Team.team_id == game.away_team_id).first()
+        players_db = db.query(Player).all()
+        name_to_id = {}
+        for p in players_db:
+            if p.player_name:
+                name_to_id[p.player_name.strip()] = p.player_id
+            if p.player_name_en:
+                name_to_id.setdefault(p.player_name_en.strip(), p.player_id)
+
+    nba_gid = game.nba_game_id or ""
+    if nba_gid.startswith("espn_"):
+        nba_gid = nba_gid[len("espn_"):]
+    cache = _load_boxscore_cache()
+    blocks = cache.get(nba_gid) or []
+
+    def pick_block(team):
+        if not team:
+            return None
+        target = _norm_abbr(team.abbreviation)
+        for b in blocks:
+            if _norm_abbr(b.get("team_abbr")) == target:
+                return b
+        return None
+
+    home_block = pick_block(home)
+    away_block = pick_block(away)
+    if not home_block and len(blocks) >= 2:
+        home_block = blocks[0]
+    if not away_block and len(blocks) >= 2:
+        away_block = blocks[1]
+
+    def build_players(block):
+        out = []
+        if not block:
+            return out
+        for p in block.get("players", []) or []:
+            name = (p.get("name") or "").strip()
+            stats = p.get("stats") or {}
+            out.append({
+                "playerId": name_to_id.get(name),
+                "playerName": name,
+                "espnId": p.get("espn_id"),
+                "stats": stats,
+            })
+        return out
+
+    return {
+        "gameId": game.game_id,
+        "nbaGameId": game.nba_game_id,
+        "gameDate": str(game.game_date) if game.game_date else None,
+        "status": game.status,
+        "homeScore": game.home_score,
+        "awayScore": game.away_score,
+        "hasBoxscore": bool(home_block or away_block),
+        "homeTeam": {
+            "teamId": game.home_team_id,
+            "teamName": home.team_name if home else None,
+            "abbreviation": home.abbreviation if home else None,
+            "players": build_players(home_block),
+        },
+        "awayTeam": {
+            "teamId": game.away_team_id,
+            "teamName": away.team_name if away else None,
+            "abbreviation": away.abbreviation if away else None,
+            "players": build_players(away_block),
+        },
+    }
+
+
+@router.get("/stats/model", summary="模型评估指标（统计页用）")
+async def get_stats_model():
+    path = DATA_DIR / "validation_metrics.json"
+    if not path.exists():
+        return {"degraded": True, "message": "缺少 validation_metrics.json"}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _calc_percentiles(rows, target_row, metrics):
+    """按联盟分布计算 target_row 各指标的百分位（0~100，含等于）与联盟均值。"""
+    percentiles = []
+    benchmark = []
+    for m in metrics:
+        vals = []
+        for r in rows:
+            v = getattr(r, m, None)
+            if v is not None:
+                vals.append(float(v))
+        tv = getattr(target_row, m, None)
+        tv = float(tv) if tv is not None else 0.0
+        if vals:
+            pct = sum(1 for v in vals if v <= tv) / len(vals) * 100.0
+            benchmark.append(round(sum(vals) / len(vals), 3))
+        else:
+            pct = 50.0
+            benchmark.append(None)
+        percentiles.append(round(pct, 1))
+    return percentiles, benchmark
+
+
+@router.get("/teams/{team_id}/percentiles", summary="球队能力项联盟百分位与联盟均值")
+async def get_team_percentiles(team_id: int, season: str = "2025-26"):
+    metrics = ["offensive_rating", "pace", "points_per_game", "rebounds_per_game", "assists_per_game", "net_rating"]
+    with SessionLocal() as db:
+        rows = db.query(TeamData).filter(TeamData.season == season).all()
+        target = next((r for r in rows if r.team_id == team_id), None)
+        if not target:
+            return {"percentiles": None, "benchmark": None}
+        percentiles, benchmark = _calc_percentiles(rows, target, metrics)
+        return {"percentiles": percentiles, "benchmark": benchmark}
+
+
+@router.get("/players/{player_id}/percentiles", summary="球员能力项联盟百分位与联盟均值")
+async def get_player_percentiles(player_id: int, season: str = "2025-26"):
+    metrics = ["points_per_game", "rebounds_per_game", "assists_per_game",
+               "steals_per_game", "blocks_per_game", "fg_percentage"]
+    with SessionLocal() as db:
+        rows = db.query(PlayerData).filter(PlayerData.season == season).all()
+        target = next((r for r in rows if r.player_id == player_id), None)
+        if not target:
+            return {"percentiles": None, "benchmark": None}
+        percentiles, benchmark = _calc_percentiles(rows, target, metrics)
+        return {"percentiles": percentiles, "benchmark": benchmark}

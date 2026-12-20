@@ -74,14 +74,26 @@ service.interceptors.response.use(
   },
   async (error) => {
     hideLoading()
+    const status = error.response?.status
+    if (status === 401) {
+      // 登录过期 / 未登录：清理登录态并回到入口页
+      localStorage.removeItem('nba-predict-role')
+      localStorage.removeItem('nba-predict-token')
+      localStorage.removeItem('nba-predict-user')
+      ElMessage.error(error.response?.data?.message || statusMsg[401])
+      if (window.location.pathname !== '/entry') {
+        window.location.href = '/entry'
+      }
+      return Promise.reject(error)
+    }
     const config = error.config
-    if (config && config._retryCount > 0 && !config._retried) {
+    if (config && config._retryCount > 0 && !config._retried && (!status || status >= 500)) {
       config._retried = true
       config._retryCount--
       await new Promise(r => setTimeout(r, 1000))
       return service(config)
     }
-    const msg = statusMsg[error.response?.status] || (error.code === 'ECONNABORTED' ? '请求超时' : '网络异常')
+    const msg = error.response?.data?.message || statusMsg[status] || (error.code === 'ECONNABORTED' ? '请求超时' : '网络异常')
     ElMessage.error(msg)
     return Promise.reject(error)
   }

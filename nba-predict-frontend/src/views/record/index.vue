@@ -8,8 +8,7 @@
         <el-option label="球队预测" value="TEAM" />
       </el-select>
       <el-select v-model="statusFilter" placeholder="状态" clearable style="width:120px">
-        <el-option label="待校准" value="PENDING" />
-        <el-option label="已完成" value="FINISHED" />
+        <el-option label="待校准" value="PREDICTED" />
         <el-option label="已校准" value="CALIBRATED" />
       </el-select>
       <el-date-picker v-model="dateRange" type="daterange" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" />
@@ -42,19 +41,19 @@
         <el-table-column prop="scene" label="场景" width="100" />
         <el-table-column prop="predictPointsMid" label="预测得分" width="100">
           <template #default="{ row }">
-            <span :style="{ fontWeight: 600 }">{{ row.predictPointsMid ?? '-' }}</span>
+            <span :style="{ fontWeight: 600 }">{{ row.predictPointsMid ?? row.predictTotalScore ?? '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="realPoints" label="真实得分" width="100">
           <template #default="{ row }">
-            {{ row.realPoints ?? '-' }}
+            {{ row.realPoints ?? row.realTotalScore ?? '-' }}
           </template>
         </el-table-column>
         <el-table-column prop="errorPoints" label="误差" width="100">
           <template #default="{ row }">
-            <template v-if="row.errorPoints !== null && row.errorPoints !== undefined">
-              <span class="error-value" :class="{ 'error-high': row.errorPoints > 5 }">
-                {{ row.errorPoints.toFixed(1) }}
+            <template v-if="(row.errorPoints ?? row.errorTotal) !== null && (row.errorPoints ?? row.errorTotal) !== undefined">
+              <span class="error-value" :class="{ 'error-high': (row.errorPoints ?? row.errorTotal) > 5 }">
+                {{ (row.errorPoints ?? row.errorTotal).toFixed(1) }}
               </span>
             </template>
             <span v-else class="text-muted">-</span>
@@ -78,9 +77,10 @@
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="row.status === 'FINISHED'" type="primary" link size="small" @click="handleCalibrate(row)">
+            <el-button v-if="row.status !== 'CALIBRATED'" type="primary" link size="small" @click="openCalibrate(row)">
               校准
             </el-button>
+            <span v-else class="text-muted">已校准</span>
           </template>
         </el-table-column>
       </el-table>
@@ -105,11 +105,30 @@
         <el-button @click="analysisVisible = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <!-- 赛果回填与校准 -->
+    <el-dialog v-model="calibrateVisible" title="赛果回填与校准" width="420px">
+      <el-form label-width="110px">
+        <el-form-item label="对阵">
+          <span>{{ calibrateRow?.homeTeamName || calibrateRow?.playerName || '-' }} vs {{ calibrateRow?.awayTeamName || '' }}</span>
+        </el-form-item>
+        <el-form-item label="真实主队得分">
+          <el-input-number v-model="calibrateForm.realHomeScore" :min="0" :step="1" step-strictly />
+        </el-form-item>
+        <el-form-item label="真实客队得分">
+          <el-input-number v-model="calibrateForm.realAwayScore" :min="0" :step="1" step-strictly />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="calibrateVisible = false">取消</el-button>
+        <el-button type="primary" :loading="calibrating" @click="submitCalibrate">提交校准</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { recordApi } from '@/api'
 import { teamAbbrOf } from '@/constants/teams'
@@ -134,24 +153,51 @@ const showAnalysis = (row) => {
 
 onMounted(() => { loadRecords() })
 
-const statusLabel = (s) => ({ PENDING: '待校准', FINISHED: '已完成', CALIBRATED: '已校准' }[s] || s)
-const statusClass = (s) => ({ PENDING: 'neu-tag--orange', FINISHED: 'neu-tag--blue', CALIBRATED: 'neu-tag--green' }[s] || 'neu-tag--gray')
+const statusLabel = (s) => ({ PREDICTED: '待校准', PENDING: '待校准', FINISHED: '已完成', CALIBRATED: '已校准' }[s] || s)
+const statusClass = (s) => ({ PREDICTED: 'neu-tag--orange', PENDING: 'neu-tag--orange', FINISHED: 'neu-tag--blue', CALIBRATED: 'neu-tag--green' }[s] || 'neu-tag--gray')
 
 const loadRecords = async () => {
   loading.value = true
   try {
-    const res = await recordApi.getList({ page: page.value, size: size.value, type: predictType.value, status: statusFilter.value })
+    const res = await recordApi.getList({ page: page.value, size: size.value, predictType: predictType.value, status: statusFilter.value })
     records.value = res.data?.records || []
     total.value = res.data?.total || 0
   } catch (e) { console.error(e) } finally { loading.value = false }
 }
 
-const handleCalibrate = async (row) => {
+// 赛果回填与校准
+const calibrateVisible = ref(false)
+const calibrating = ref(false)
+const calibrateRow = ref(null)
+const calibrateForm = reactive({ realHomeScore: null, realAwayScore: null })
+
+const openCalibrate = (row) => {
+  calibrateRow.value = row
+  calibrateForm.realHomeScore = row.realHomeScore ?? null
+  calibrateForm.realAwayScore = row.realAwayScore ?? null
+  calibrateVisible.value = true
+}
+
+const submitCalibrate = async () => {
+  if (calibrateForm.realHomeScore === null || calibrateForm.realAwayScore === null) {
+    ElMessage.warning('请填写真实主队得分与客队得分')
+    return
+  }
+  calibrating.value = true
   try {
-    await recordApi.calibrate({ id: row.id })
+    await recordApi.calibrate({
+      predictId: calibrateRow.value.predictId,
+      realHomeScore: calibrateForm.realHomeScore,
+      realAwayScore: calibrateForm.realAwayScore,
+    })
     ElMessage.success('校准完成')
+    calibrateVisible.value = false
     loadRecords()
-  } catch { ElMessage.error('校准失败') }
+  } catch (e) {
+    console.error('校准失败', e)
+  } finally {
+    calibrating.value = false
+  }
 }
 </script>
 

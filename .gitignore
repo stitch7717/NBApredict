@@ -66,3 +66,6 @@ nba-predict-sql/*.dump
 # 模型中间产物
 nba-predict-algorithm/data/*.backup.json
 nba-predict-algorithm/data/*.pkl
+
+# 上传文件（论坛图片等运行时数据）
+nba-predict-backend/uploads/
