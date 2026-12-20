@@ -58,15 +58,15 @@ class OddsService:
 
     def evaluate_sources(self) -> dict:
         """
-        评估赔率数据源
-
-        评估指标:
-        1. MAE得分(40%) - 预测误差
-        2. 市场校准度(30%) - 与市场一致性
-        3. 数据完整性(15%) - 覆盖率
-        4. 更新及时性(10%) - 数据时效
-        5. 稳定性(5%) - 数据波动
+        评估赔率数据源（五维加权）：
+        1. MAE 得分(40%)：让分盘口与真实分差（主队得分 - 客队得分）的平均绝对误差，100 - MAE×5
+        2. 市场校准度(30%)：十分位分桶内平均预测概率与实际胜率的偏差
+        3. 数据完整性(15%)：胜负概率 / 让分盘 / 大小分盘三项非空率
+        4. 更新及时性(10%)：数据采集时间早于比赛日期的占比（历史归档数据为 0）
+        5. 稳定性(5%)：各赛季完整性覆盖率的标准差（越小越稳定）
+        评估结果写回 odds_source，供管理页展示与主数据源切换参考。
         """
+        from sqlalchemy import text
         from app.db.database import SessionLocal
         from app.db.models import OddsSource
 
@@ -75,27 +75,108 @@ class OddsService:
             sources = db.query(OddsSource).filter(OddsSource.status == "ACTIVE").all()
 
             for src in sources:
-                mae = src.mae_score or 75.0
-                cal = src.calibration_score or 75.0
-                comp = src.completeness_score or 75.0
-                time_s = src.timeliness_score or 75.0
-                stab = src.stability_score or 75.0
+                rows = db.execute(text(
+                    "SELECT o.home_win_prob, o.handicap_line, o.total_line, g.home_win, g.season, "
+                    "       o.create_time, g.game_date, g.home_score, g.away_score "
+                    "FROM odds_data o JOIN game_record g ON o.game_id = g.game_id "
+                    "WHERE o.source_id = :sid AND g.status = 'FINISHED' AND g.home_win IS NOT NULL"
+                ), {"sid": src.source_id}).all()
 
-                total = mae * 0.40 + cal * 0.30 + comp * 0.15 + time_s * 0.10 + stab * 0.05
+                if rows:
+                    n = len(rows)
+                    prob_pairs = [(float(r[0]), int(r[3])) for r in rows if r[0] is not None]
+                    # 1) MAE 得分：让分盘口 vs 真实分差的平均绝对误差（单位：分）
+                    # handicap_line 存储为“主队让分（负数=主队让分）”，取相反数得到预测分差
+                    spread_pairs = [
+                        (float(-r[1]), float(r[7] - r[8]))
+                        for r in rows
+                        if r[1] is not None and r[7] is not None and r[8] is not None
+                    ]
+                    if spread_pairs:
+                        mae_points = sum(abs(h - margin) for h, margin in spread_pairs) / len(spread_pairs)
+                        mae_score = max(0.0, min(100.0, 100 - mae_points * 5))
+                    else:
+                        mae_score = 75.0
+
+                    # 2) 校准度：十分位分桶偏差
+                    bins = [[] for _ in range(10)]
+                    for p, hw in prob_pairs:
+                        bins[min(9, max(0, int(p * 10)))].append((p, hw))
+                    gaps = []
+                    for b in bins:
+                        if b:
+                            avg_p = sum(x[0] for x in b) / len(b)
+                            avg_hw = sum(x[1] for x in b) / len(b)
+                            gaps.append(abs(avg_p - avg_hw))
+                    gap = sum(gaps) / len(gaps) if gaps else 0.5
+                    calibration_score = max(0.0, min(100.0, (1 - gap / 0.25) * 100))
+
+                    # 3) 完整性：三项市场非空率均值
+                    has_prob = sum(1 for r in rows if r[0] is not None) / n
+                    has_handicap = sum(1 for r in rows if r[1] is not None) / n
+                    has_total = sum(1 for r in rows if r[2] is not None) / n
+                    completeness_score = (has_prob + has_handicap + has_total) / 3 * 100
+
+                    # 4) 及时性：采集时间早于（或等于）比赛日期的占比
+                    timely = 0
+                    for r in rows:
+                        ct, gd = r[5], r[6]
+                        if ct is not None and gd is not None:
+                            try:
+                                if ct.date() <= gd:
+                                    timely += 1
+                            except Exception:
+                                pass
+                    timeliness_score = timely / n * 100
+
+                    # 5) 稳定性：各赛季完整性覆盖率的标准差
+                    season_cov = {}
+                    for r in rows:
+                        s_key = r[4] or "unknown"
+                        total_c, ok_c = season_cov.get(s_key, (0, 0))
+                        complete = r[0] is not None and r[1] is not None and r[2] is not None
+                        season_cov[s_key] = (total_c + 1, ok_c + (1 if complete else 0))
+                    rates = [ok / total for total, ok in season_cov.values() if total > 0]
+                    if len(rates) > 1:
+                        mean_r = sum(rates) / len(rates)
+                        std_r = (sum((x - mean_r) ** 2 for x in rates) / len(rates)) ** 0.5
+                        stability_score = max(0.0, min(100.0, (1 - min(std_r / 0.2, 1.0)) * 100))
+                    else:
+                        stability_score = 100.0 if rates else 75.0
+                else:
+                    # 无数据的源保留已有评分（或默认 75）
+                    mae_score = src.mae_score or 75.0
+                    calibration_score = src.calibration_score or 75.0
+                    completeness_score = src.completeness_score or 75.0
+                    timeliness_score = src.timeliness_score or 75.0
+                    stability_score = src.stability_score or 75.0
+
+                total = (mae_score * 0.40 + calibration_score * 0.30 + completeness_score * 0.15
+                         + timeliness_score * 0.10 + stability_score * 0.05)
+                total = round(total, 1)
+
+                src.mae_score = round(mae_score, 1)
+                src.calibration_score = round(calibration_score, 1)
+                src.completeness_score = round(completeness_score, 1)
+                src.timeliness_score = round(timeliness_score, 1)
+                src.stability_score = round(stability_score, 1)
+                src.total_score = total
+                src.update_time = datetime.now()
 
                 sources_result.append({
                     "source_id": src.source_id,
                     "code": src.source_code,
                     "name": src.source_name,
-                    "mae_score": round(mae, 1),
-                    "calibration_score": round(cal, 1),
-                    "completeness_score": round(comp, 1),
-                    "timeliness_score": round(time_s, 1),
-                    "stability_score": round(stab, 1),
-                    "total_score": round(total, 1),
+                    "mae_score": round(mae_score, 1),
+                    "calibration_score": round(calibration_score, 1),
+                    "completeness_score": round(completeness_score, 1),
+                    "timeliness_score": round(timeliness_score, 1),
+                    "stability_score": round(stability_score, 1),
+                    "total_score": total,
                     "is_primary": bool(src.is_primary),
                     "priority": src.priority,
                 })
+            db.commit()
 
         sources_result.sort(key=lambda x: x["total_score"], reverse=True)
         primary = next((s["code"] for s in sources_result if s["is_primary"]), None)

@@ -53,7 +53,8 @@ public class OddsSourceServiceImpl implements OddsSourceService {
     @Override
     public Object evaluateSources() {
         try {
-            String response = httpUtil.get("/algorithm/datasource/evaluate");
+            // 算法层赔率路由前缀为 /algorithm/odds/evaluate，评估结果同时写回 odds_source
+            String response = httpUtil.get("/algorithm/odds/evaluate");
             return objectMapper.readValue(response, Map.class);
         } catch (Exception e) {
             log.error("数据源评估失败: {}", e.getMessage());
