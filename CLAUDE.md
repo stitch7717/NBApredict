@@ -122,10 +122,9 @@ Vite DevServer (:3000)
 | 伤病报告 | ESPN injuries API | `scripts/fetch_injury_report.py` |
 
 **bbref 抓取规则**：
-- 必须用 **curl 子进程**（Python requests/curl_cffi 的 TLS 指纹会被 403）
-- 必须挂 Clash 代理（`PROXY = http://127.0.0.1:7897`），且需保证 Clash 在运行
-- 请求间隔 ≥7s；Cloudflare 质询页出现会指数退避重试，被限流时等 30 分钟再跑
-- 数据页列名坑：`Tm` 列已改名 `Team`；战绩表第一列是分区名表头、数据是全名带 `*`（用 `team_id_of()` 尾词匹配）
+- curl / Python requests 现在都会收到 Cloudflare 质询页（403 `Just a moment...`）——**统一走 `scripts/bbref_fetch.py`**（Playwright 无头 Chromium + Clash 代理 `127.0.0.1:7897`），且需保证 Clash 在运行
+- 请求间隔 ≥7s；被限流时等 30 分钟再跑
+- 数据页列名坑：`Tm` 列已改名 `Team`；战绩表的胜率列已改为 `W/L%`（旧版 `W-L%`）；多队汇总行已改为 `2TM/3TM/4TM`（旧版 `TOT`）；联赛页同时含 `*_post` 季后赛表，须按 table id 只取常规赛主表；bbref 球队缩写别名 `BRK/CHO/PHO`；战绩表第一列是分区名表头、数据是全名带 `*`（用 `team_id_of()` 尾词匹配）
 
 **赔率数据现状**：
 - `odds_data` 约 1.28 万条（2026-12-20 核对 12,848 条，覆盖 2016-10-25 至 2026-06-13，均可与 `game_record.game_id` 连接），全部来自 `scripts/import_kaggle_odds.py`（Kaggle 公开数据集）
@@ -146,7 +145,7 @@ Vite DevServer (:3000)
 
 | 表 | 存在的列 | 不存在的列 |
 |----|---------|-----------|
-| team_data | offensive_rating, defensive_rating, win_percentage, pace, points_per_game | net_rating |
+| team_data | offensive_rating, defensive_rating, net_rating, win_percentage, pace, points_per_game, opponent_points, home_ppg, away_ppg | —（net_rating 列存在，取值=进攻效率−防守效率；预测特征按 Mode B 由 ppg/oppg 推导） |
 | player_data | points_per_game, assists_per_game, rebounds_per_game, steals_per_game, blocks_per_game, turnovers_per_game, fg_percentage, three_percentage, ft_percentage, per, usage_rate, true_shooting_pct, effective_fg_pct | — |
 | game_record | game_date, home_score, away_score, home_team_id, away_team_id, status, home_win | — |
 | player_roster | player_id, team_id, season, position, jersey_number, height, weight, age, experience, games_played（UNIQUE(player_id,team_id,season)，被交易球员每队一行） | — |

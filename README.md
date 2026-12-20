@@ -56,19 +56,25 @@ Project/
 
 ## 快速开始
 
-**0. 准备环境变量**（禁止把口令写进代码仓库）
+**0. 准备环境变量**（禁止把口令写进代码仓库；完整说明见《代码架构》9.2 节）
 
-- 算法层：复制 `nba-predict-algorithm/.env.example` 为 `.env`，填写 `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME`、`API_HOST/API_PORT`。
-- 后端：设置 `DB_PASSWORD`、`JWT_SECRET`、`ADMIN_PASSWORD`、`USER_PASSWORD`（按需设置 `REDIS_HOST/REDIS_PORT/REDIS_PASSWORD`）。
+| 组件 | 变量 |
+|---|---|
+| 算法层（`nba-predict-algorithm/.env`，复制 `.env.example`） | `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME`、`API_HOST`、`API_PORT` |
+| 后端 | `DB_PASSWORD`、`JWT_SECRET`、`ADMIN_PASSWORD`、`USER_PASSWORD`（可选 `REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD`、`REDIS_DB`、`UPLOAD_DIR`） |
 
-**1. 初始化数据库**（动库前先备份）
+**1. 初始化数据库**（动库前必须先备份；当前库共 28 张业务表）
 
 ```bash
-# init.sql 建立基础表（15 张）；当前库完整 schema 共 20 张业务表
-mysql -u root -p < nba-predict-sql/init.sql
-mysql -u root -p nba_predict < nba-predict-sql/18_quartz_and_observability.sql   # 任务锁 + 远程调用日志表
-mysql -u root -p nba_predict < nba-predict-sql/19_community_features.sql        # 论坛/用户预测/评分/积分/关注 + sys_user.status（幂等）
-# 其余表（sys_user、injury_record、player_roster 等）见 nba-predict-sql 备份脚本或从现有 nba_predict 库导出
+# 备份
+mysqldump -u root -p --single-transaction --routines --triggers nba_predict > nba-predict-sql/backup_$(date +%Y%m%d).sql
+
+# 新库按顺序执行
+mysql -u root -p < nba-predict-sql/init.sql                                    # 基础业务表（15 张）
+mysql -u root -p nba_predict < nba-predict-sql/18_quartz_and_observability.sql  # 任务锁 + 远程调用日志表
+mysql -u root -p nba_predict < nba-predict-sql/19_community_features.sql       # 社区 8 表 + sys_user.status（幂等）
+# sys_user、injury_record、player_roster 等表未包含在 init.sql 中，可从备份脚本或现有 nba_predict 库导出补齐
+# Quartz 的 QRTZ_* 表由后端启动时自动幂等创建，无需手工执行
 ```
 
 **2. 启动算法服务**
@@ -77,15 +83,17 @@ mysql -u root -p nba_predict < nba-predict-sql/19_community_features.sql        
 cd nba-predict-algorithm
 python -m venv venv && venv\Scripts\activate      # Git Bash: source venv/Scripts/activate
 pip install -r requirements.txt
-python main.py                                     # http://localhost:8000 ，/docs 查看接口文档
+set ENV=prod && python main.py                    # http://localhost:8000 ，/docs 查看接口文档；Windows 热重载不可靠，建议 ENV=prod
+curl http://localhost:8000/health
 ```
 
 **3. 启动后端**
 
 ```bash
 cd nba-predict-backend
-mvn clean package -DskipTests
-java -jar target/nba-predict-backend-1.0.0.jar     # http://localhost:8080/api
+mvnw.cmd clean package -DskipTests                # JDK 21+（本项目 JDK 23 构建，pom 已开启 maven.compiler.proc=full）
+set DB_PASSWORD=*** && set JWT_SECRET=*** && java -jar target/nba-predict-backend-1.0.0.jar
+# http://localhost:8080/api，context-path=/api
 ```
 
 **4. 启动前端**
@@ -93,10 +101,20 @@ java -jar target/nba-predict-backend-1.0.0.jar     # http://localhost:8080/api
 ```bash
 cd nba-predict-frontend
 npm install
-npm run dev                                        # http://localhost:3000
+npm run dev                                        # http://localhost:3000；/api→8080，/data、/algorithm→8000
+npm run build                                      # 生产构建 dist/（Nginx 部署见《代码架构》9.5）
 ```
 
-启动顺序：MySQL → Python 算法服务 → Spring Boot → 前端。
+**5. 演示数据与验收脚本**（需三端已启动）
+
+```bash
+cd nba-predict-algorithm
+SEED_DEMO_PASSWORD=你的演示口令 venv/Scripts/python.exe scripts/seed_community_data.py   # 社区演示数据（幂等）
+venv/Scripts/python.exe ../scripts/verify_community_features.py                          # 接口/功能验收 66 项
+venv/Scripts/python.exe ../scripts/ui_smoke_test.py                                      # 前端 14 页冒烟 + 截图
+```
+
+启动顺序：MySQL → Python 算法服务 → Spring Boot → 前端。完整的环境变量、部署、数据管道与论文素材索引见《代码架构》第九～十二节。
 
 ## 功能现状
 
@@ -110,10 +128,12 @@ npm run dev                                        # http://localhost:3000
 
 | 数据 | 来源 |
 |---|---|
-| 比赛记录（10 赛季：2016-17 至 2025-26） | ESPN 赛事接口（`scripts/fetch_espn_games.py`） |
-| 球员 / 球队赛季基础与高阶数据、名单 | Basketball-Reference（`scripts/fetch_bbref_seasons.py`，需 curl 子进程 + 本地代理） |
+| 比赛记录（10 赛季：2016-17 至 2025-26，12,852 场） | ESPN 赛事接口（`scripts/fetch_espn_games.py`） |
+| 球员 / 球队赛季基础与高阶数据、名单（10 赛季，`player_data` 5,619 行） | Basketball-Reference（`scripts/fetch_bbref_seasons.py`，通过 Playwright 无头浏览器 + Clash 代理 `127.0.0.1:7897` 抓取，见 `scripts/bbref_fetch.py`） |
+| 球队分距离投篮（2025-26，150 行） | Basketball-Reference 球队页（`scripts/fetch_team_shooting.py`，同上） |
+| 身高 / 体重 / 生日 / 年龄 / 球衣 / 球龄 | ESPN 球队名单接口（`scripts/backfill_player_bio_espn.py`） |
 | 伤病报告 | ESPN injuries API（`scripts/fetch_injury_report.py`） |
-| 历史赔率 | Kaggle 公开数据集（`scripts/import_kaggle_odds.py`） |
+| 历史赔率（12,848 条） | Kaggle 公开数据集（`scripts/import_kaggle_odds.py`） |
 
 > stats.nba.com 已被拦截，不再作为数据源。
 
@@ -122,12 +142,13 @@ npm run dev                                        # http://localhost:3000
 | 文档 | 说明 |
 |---|---|
 | `项目计划书.md` | 最终项目规划（以开题报告为基线，含目标、研究内容、技术路线、进度） |
-| `代码架构.md` | 系统架构、前后端与算法层设计、数据库与通信约定 |
-| `改进方案.md` | 待实现功能的详细设计、表结构、实施顺序与验收清单 |
+| `代码架构.md` | **主文档**：21 项功能对照（页面/接口/表）、前后端与算法层设计、完整 API、数据库 28 表、**构建/运行/部署（第九节）**、数据管道与刷新、测试验收、**论文素材索引（第十二节）** |
+| `改进方案.md` | 社区功能详细设计（表结构、接口、页面、业务规则）与执行结果 0.14 |
 | `resolve.md` | 技术总结、问题与修复记录（历史口径；最新指标以论文证据表为准） |
 | `docs/竞品分析.md` | 行业对标与竞品分析 |
 | `docs/prototype/README.md` | 交互原型说明 |
 | `CLAUDE.md` | 开发指南与防复发红线（字段命名、代理、TDZ/HMR、数据源规则等） |
+| `scripts/verify_community_features.py` / `ui_smoke_test.py` | 功能验收（66 项）/ 前端页面冒烟与截图脚本 |
 
 ## 注意事项
 
