@@ -23,7 +23,7 @@ const routes = [
         path: 'game/:gameId',
         name: 'GameDetail',
         component: () => import('@/views/game/detail.vue'),
-        meta: { title: '数据页' },
+        meta: { title: '比赛详情' },
       },
       {
         path: 'predict',
@@ -90,7 +90,7 @@ const routes = [
         path: 'odds',
         name: 'Odds',
         component: () => import('@/views/odds/index.vue'),
-        meta: { title: '赔率管理' },
+        meta: { title: '市场数据管理' },
       },
       {
         path: 'record',
@@ -150,8 +150,8 @@ const router = createRouter({
   routes,
 })
 
-// 管理员专属路由
-const ADMIN_ROUTES = ['/settings', '/odds', '/record', '/admin', '/task']
+// 管理员专属路由（含旧版带赔率融合开关的兼容页 /team/predict）
+const ADMIN_ROUTES = ['/settings', '/odds', '/record', '/admin', '/task', '/team/predict']
 
 router.beforeEach((to, from, next) => {
   document.title = `${to.meta.title || 'NBA预测系统'} - NBA预测系统`

@@ -3,14 +3,17 @@ NBA预测系统 - 算法层入口
 """
 import os
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 
 from config.settings import API_HOST, API_PORT
-from app.api import player, team, odds, series, config, data
+from app.api import player, team, odds, config, data
 from app.core.exceptions import register_exception_handlers
 from app.core.logger import setup_logger
+
+INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "nba-internal-token-2026")
 
 # 初始化日志
 logger = setup_logger()
@@ -19,7 +22,10 @@ logger = setup_logger()
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     logger.info("NBA预测算法层启动中...")
-    _check_data_freshness()
+    if os.getenv("ENABLE_AUTO_UPDATE", "false").lower() == "true":
+        _check_data_freshness()
+    else:
+        logger.info("启动自动数据抓取已关闭（如需开启请设置 ENABLE_AUTO_UPDATE=true）")
     yield
     logger.info("NBA预测算法层关闭")
 
@@ -75,6 +81,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 内部调用鉴权中间件：保护 /algorithm/* 仅允许后端服务携带内部令牌调用
+@app.middleware("http")
+async def internal_token_middleware(request: Request, call_next):
+    if request.url.path.startswith("/algorithm/") and request.method != "OPTIONS":
+        if INTERNAL_API_TOKEN:
+            provided = request.headers.get("X-Internal-Token", "")
+            if provided != INTERNAL_API_TOKEN:
+                return JSONResponse(
+                    status_code=403,
+                    content={"code": 403, "message": "算法接口仅限内部服务调用"},
+                )
+    return await call_next(request)
+
 # 注册异常处理器
 register_exception_handlers(app)
 
@@ -82,7 +101,6 @@ register_exception_handlers(app)
 app.include_router(player.router, prefix="/algorithm/player", tags=["球员算法"])
 app.include_router(team.router, prefix="/algorithm/team", tags=["球队算法"])
 app.include_router(odds.router, prefix="/algorithm/odds", tags=["赔率算法"])
-app.include_router(series.router, prefix="/algorithm/series", tags=["系列赛算法"])
 app.include_router(config.router, prefix="/algorithm/config", tags=["配置管理"])
 app.include_router(data.router, prefix="/data", tags=["数据查询"])
 

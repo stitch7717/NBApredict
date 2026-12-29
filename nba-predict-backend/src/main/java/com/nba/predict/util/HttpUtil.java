@@ -48,8 +48,8 @@ public class HttpUtil {
 
     /** GET 请求 */
     public String get(String path) throws IOException {
-        return execute(new Request.Builder()
-                .url(algorithmConfig.getBaseUrl() + path)
+        return execute(withInternalToken(new Request.Builder()
+                .url(algorithmConfig.getBaseUrl() + path))
                 .get()
                 .build(), path, null);
     }
@@ -60,8 +60,8 @@ public class HttpUtil {
         if (params != null) {
             params.forEach(urlBuilder::addQueryParameter);
         }
-        return execute(new Request.Builder()
-                .url(urlBuilder.build())
+        return execute(withInternalToken(new Request.Builder()
+                .url(urlBuilder.build()))
                 .get()
                 .build(), path, params == null ? null : objectMapper.writeValueAsString(params));
     }
@@ -70,10 +70,18 @@ public class HttpUtil {
     public String post(String path, Object body) throws IOException {
         String json = objectMapper.writeValueAsString(body);
         RequestBody requestBody = RequestBody.create(json, MediaType.parse("application/json; charset=utf-8"));
-        return execute(new Request.Builder()
-                .url(algorithmConfig.getBaseUrl() + path)
+        return execute(withInternalToken(new Request.Builder()
+                .url(algorithmConfig.getBaseUrl() + path))
                 .post(requestBody)
                 .build(), path, json);
+    }
+
+    private Request.Builder withInternalToken(Request.Builder builder) {
+        String token = algorithmConfig.getInternalToken();
+        if (token != null && !token.isBlank()) {
+            builder.header("X-Internal-Token", token);
+        }
+        return builder;
     }
 
     /** 熔断器当前状态，供监控接口读取 */

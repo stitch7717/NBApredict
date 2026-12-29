@@ -1,6 +1,7 @@
 package com.nba.predict.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.nba.predict.common.ResultCode;
 import com.nba.predict.dto.PredictionSubmitRequest;
 import com.nba.predict.entity.GameRecord;
@@ -161,10 +162,17 @@ public class UserPredictionServiceImpl implements UserPredictionService {
             boolean isHit = (pickHome && homeWon) || (!pickHome && !homeWon);
             int delta = isHit ? HIT_POINTS : MISS_POINTS;
 
-            p.setResult(isHit ? STATUS_HIT : STATUS_MISS);
-            p.setPointsChange(delta);
-            p.setSettleTime(LocalDateTime.now());
-            predictionMapper.updateById(p);
+            String targetResult = isHit ? STATUS_HIT : STATUS_MISS;
+            int updated = predictionMapper.update(null, new LambdaUpdateWrapper<UserPrediction>()
+                    .eq(UserPrediction::getId, p.getId())
+                    .eq(UserPrediction::getResult, STATUS_PENDING)
+                    .set(UserPrediction::getResult, targetResult)
+                    .set(UserPrediction::getPointsChange, delta)
+                    .set(UserPrediction::getSettleTime, LocalDateTime.now()));
+            if (updated != 1) {
+                // 已被并发任务结算，跳过防重复加减分
+                continue;
+            }
 
             upsertUserPoint(p.getUserId(), delta, isHit);
             insertPointLog(p.getUserId(), delta, isHit ? "PREDICT_HIT" : "PREDICT_MISS", p.getId());

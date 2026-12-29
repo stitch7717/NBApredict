@@ -14,4 +14,5 @@ public class AlgorithmConfig {
     private int readTimeout = 10000;
     private int retryCount = 2;
     private int retryInterval = 1000;
+    private String internalToken = "nba-internal-token-2026";
 }

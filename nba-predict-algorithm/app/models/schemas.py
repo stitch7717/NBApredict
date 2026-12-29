@@ -20,14 +20,29 @@ class TeamPredictRequest(BaseModel):
     away_team_id: int = Field(..., gt=0, description="客队ID")
     scene: str = Field(default="常规赛", pattern="^(常规赛|季后赛)$", description="比赛场景")
     use_odds: bool = Field(default=False, description="是否使用赔率融合")
+    game_date: Optional[str] = Field(None, description="目标比赛日期(YYYY-MM-DD)，为空则截止至最新已完赛")
 
 
 class OddsCalculateRequest(BaseModel):
-    """赔率计算请求"""
-    home_win_odds: float = Field(..., gt=1.0, description="主胜赔率(>1.0)")
-    away_win_odds: float = Field(..., gt=1.0, description="客胜赔率(>1.0)")
+    """赔率计算请求（兼容美国式赔率如 -110/+150 与欧式小数赔率如 1.91）"""
+    home_win_odds: float = Field(..., description="主胜赔率(美式或欧式)")
+    away_win_odds: float = Field(..., description="客胜赔率(美式或欧式)")
     handicap_line: Optional[float] = Field(None, description="让分盘口")
     total_line: Optional[float] = Field(None, gt=0, description="大小分盘口")
+
+
+class OddsCollectRequest(BaseModel):
+    """赔率同步/校验请求"""
+    source_id: Optional[int] = Field(None, description="数据源ID")
+    source_code: Optional[str] = Field(None, description="数据源代码")
+    start_date: Optional[str] = Field(None, description="开始日期(YYYY-MM-DD)")
+    end_date: Optional[str] = Field(None, description="结束日期(YYYY-MM-DD)")
+
+
+class OddsBacktestRequest(BaseModel):
+    """历史赔率回测请求"""
+    season: Optional[str] = Field(None, description="赛季，如 2025-26，为空则全量")
+    source_id: Optional[int] = Field(None, description="数据源ID，为空则全部")
 
 
 class PlayerPredictResponse(BaseModel):

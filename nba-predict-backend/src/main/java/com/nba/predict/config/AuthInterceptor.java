@@ -5,6 +5,8 @@ import com.nba.predict.common.AppConstants;
 import com.nba.predict.common.Result;
 import com.nba.predict.common.ResultCode;
 import com.nba.predict.common.UserContext;
+import com.nba.predict.entity.User;
+import com.nba.predict.mapper.UserMapper;
 import com.nba.predict.util.JwtUtil;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -47,6 +49,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     private final JwtUtil jwtUtil;
     private final ObjectMapper objectMapper;
+    private final UserMapper userMapper;
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     @Override
@@ -70,6 +73,19 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (userId == null || role == null) {
             writeError(response, HttpServletResponse.SC_UNAUTHORIZED,
                     ResultCode.UNAUTHORIZED.getCode(), "未登录或登录已过期");
+            return false;
+        }
+
+        // 实时核验账号状态：管理员禁用账号后，已有 JWT 立即失效
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            writeError(response, HttpServletResponse.SC_UNAUTHORIZED,
+                    ResultCode.UNAUTHORIZED.getCode(), "账号不存在或已失效");
+            return false;
+        }
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            writeError(response, HttpServletResponse.SC_FORBIDDEN,
+                    ResultCode.FORBIDDEN.getCode(), "账号已被禁用，请联系管理员");
             return false;
         }
 

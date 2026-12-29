@@ -2,15 +2,17 @@
 球队服务 - 真实预测逻辑
 """
 import json
+from datetime import date as date_type, datetime
 from pathlib import Path
 from loguru import logger
 from typing import Optional
 
+from app.constants import DEFAULT_SEASON
 from app.models.schemas import TeamPredictRequest, TeamPredictResponse
 from app.db.team_dao import TeamDAO
 from app.db.player_dao import PlayerDAO
 from app.db.config_dao import ConfigDAO
-from app.db.models import Player
+from app.db.models import GameRecord, Player
 from app.db.database import SessionLocal
 from app.services.report_service import generate_report
 from config.settings import CLUSTERING_CONFIG, ARROW_PLAYER_CONFIG, DATA_DIR
@@ -18,6 +20,7 @@ from config.settings import CLUSTERING_CONFIG, ARROW_PLAYER_CONFIG, DATA_DIR
 # Mode B 特征口径的联赛场均总分基准（必须与 backtest_seasons.mode_b_features 一致，
 # 否则生产特征与训练特征不同分布）
 LEAGUE_TOTAL_POINTS = 210.0
+MIN_PRIOR_GAMES = 5  # 与回测 mode_b_features 一致的赛季初冷启动门槛
 
 # 特征按设计层级分组，用于预测依据可视化（规避共线特征的单项贡献失真）
 FEATURE_GROUPS = {
@@ -53,30 +56,111 @@ class TeamService:
         self.player_dao = PlayerDAO()
         self.config_dao = ConfigDAO()
 
+    @staticmethod
+    def _parse_game_date(game_date_str: Optional[str]) -> Optional[date_type]:
+        if not game_date_str:
+            return None
+        try:
+            return datetime.strptime(game_date_str.strip()[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _infer_season(target_date: Optional[date_type]) -> str:
+        """根据目标比赛日期推断所属 NBA 赛季（10 月起进入新赛季），未传则用 DEFAULT_SEASON"""
+        if target_date is None:
+            return DEFAULT_SEASON
+        start_year = target_date.year if target_date.month >= 10 else target_date.year - 1
+        end_short = str(start_year + 1)[-2:]
+        return f"{start_year}-{end_short}"
+
+    def _compute_rolling_team_stats(self, team_id: int, season: str,
+                                    before_date: Optional[date_type] = None) -> Optional[dict]:
+        """
+        与 backtest_seasons.mode_b_features 完全同源的时点安全滚动特征统计：
+        只使用本赛季 game_date < before_date（未传则截止至最新已完赛）的 FINISHED 比赛。
+        """
+        with SessionLocal() as db:
+            query = db.query(GameRecord).filter(
+                GameRecord.status == "FINISHED",
+                GameRecord.season == season,
+                GameRecord.home_score.isnot(None),
+                GameRecord.away_score.isnot(None),
+                (GameRecord.home_team_id == team_id) | (GameRecord.away_team_id == team_id),
+            )
+            if before_date is not None:
+                query = query.filter(GameRecord.game_date < before_date)
+            rows = query.order_by(GameRecord.game_date.asc(), GameRecord.game_id.asc()).all()
+
+        if len(rows) < MIN_PRIOR_GAMES:
+            return None
+
+        pf, pa, home_pf, away_pf = [], [], [], []
+        wins = 0
+        results = []
+        for g in rows:
+            is_home = (g.home_team_id == team_id)
+            s_for = float(g.home_score if is_home else g.away_score)
+            s_against = float(g.away_score if is_home else g.home_score)
+            pf.append(s_for)
+            pa.append(s_against)
+            results.append((s_for, s_against))
+            if is_home:
+                home_pf.append(s_for)
+            else:
+                away_pf.append(s_for)
+            if s_for > s_against:
+                wins += 1
+
+        n = len(pf)
+        ppg = sum(pf) / n
+        oppg = sum(pa) / n
+        recent = results[-10:]
+        recent_wr = sum(1 for f, a in recent if f > a) / len(recent)
+        momentum = sum(f for f, _ in recent) / len(recent)
+        return {
+            "games_played": n,
+            "ppg": ppg,
+            "oppg": oppg,
+            "win_pct": wins / n,
+            "recent_wr": recent_wr,
+            "momentum": momentum,
+            "home_ppg": sum(home_pf) / len(home_pf) if home_pf else ppg,
+            "away_ppg": sum(away_pf) / len(away_pf) if away_pf else ppg,
+        }
+
     def predict(self, request: TeamPredictRequest) -> TeamPredictResponse:
-        """预测球队对战结果"""
+        """预测球队对战结果（优先使用与回测同源的 Mode B 逐场滚动特征）"""
         home_team = self.team_dao.get_team(request.home_team_id)
         away_team = self.team_dao.get_team(request.away_team_id)
         if not home_team or not away_team:
             return self._fallback_response(request, "球队不存在")
 
-        season = "2025-26"
+        before_date = self._parse_game_date(request.game_date)
+        season = self._infer_season(before_date)
         home_data = self.team_dao.get_team_data(request.home_team_id, season)
         away_data = self.team_dao.get_team_data(request.away_team_id, season)
         if not home_data or not away_data:
+            # 指定赛季无汇总记录时回退默认赛季元数据（仅用于风格标签与冷启动兜底）
+            home_data = home_data or self.team_dao.get_team_data(request.home_team_id, DEFAULT_SEASON)
+            away_data = away_data or self.team_dao.get_team_data(request.away_team_id, DEFAULT_SEASON)
+        if not home_data or not away_data:
             return self._fallback_response(request, "无赛季数据")
+
+        # 构造与回测一致的滚动时点统计（双方本赛季已赛 >= 5 场则启用）
+        home_rolling = self._compute_rolling_team_stats(request.home_team_id, season, before_date)
+        away_rolling = self._compute_rolling_team_stats(request.away_team_id, season, before_date)
+        rolling_ctx = (home_rolling, away_rolling) if (home_rolling and away_rolling) else None
 
         # 核心预测（Ridge回归 或 手调系数）
         predict_home, predict_away, predict_total, predict_diff, coefficients, style_matchup = \
-            self._core_predict(home_data, away_data, request)
-        logger.info(f"[预测诊断] {home_team.team_name}(主) vs {away_team.team_name}(客): "
-                    f"主={predict_home} 客={predict_away} 分差={predict_diff} "
-                    f"主队 net={getattr(home_data, 'net_rating', '?')} "
-                    f"off={getattr(home_data, 'offensive_rating', '?')} "
-                    f"def={getattr(home_data, 'defensive_rating', '?')} "
-                    f"客队 net={getattr(away_data, 'net_rating', '?')} "
-                    f"off={getattr(away_data, 'offensive_rating', '?')} "
-                    f"def={getattr(away_data, 'defensive_rating', '?')}")
+            self._core_predict(home_data, away_data, request, rolling_ctx=rolling_ctx)
+        coefficients["feature_mode"] = "rolling_mode_b" if rolling_ctx else "season_fallback"
+        coefficients["season"] = season
+        if before_date:
+            coefficients["cutoff_date"] = before_date.isoformat()
+        logger.info(f"[预测诊断] {home_team.team_name}(主) vs {away_team.team_name}(客) [{coefficients['feature_mode']}]: "
+                    f"主={predict_home} 客={predict_away} 分差={predict_diff}")
 
         # 伤病影响调整
         predict_home, predict_away, predict_total, predict_diff, coefficients = \
@@ -110,7 +194,7 @@ class TeamService:
             ridge_meta = _load_ridge_model()
             if ridge_meta:
                 feature_contributions = self._feature_contributions(
-                    home_data, away_data, request.scene, ridge_meta)
+                    home_data, away_data, request.scene, ridge_meta, rolling_ctx=rolling_ctx)
         except Exception as e:
             logger.warning(f"特征贡献计算失败（不影响预测结果）: {e}")
 
@@ -120,7 +204,7 @@ class TeamService:
             analysis_report = generate_report(
                 request.home_team_id,
                 request.away_team_id,
-                before_date=None,
+                before_date=before_date,
                 prediction={
                     "home_score": predict_home,
                     "away_score": predict_away,
@@ -160,12 +244,12 @@ class TeamService:
             feature_contributions=feature_contributions,
         )
 
-    def _core_predict(self, home_data, away_data, request) -> tuple:
+    def _core_predict(self, home_data, away_data, request, rolling_ctx=None) -> tuple:
         """核心预测逻辑：优先 Ridge 回归，降级到手调系数"""
         ridge = _load_ridge_model()
         if ridge:
             predict_home, predict_away = self._predict_ridge(
-                home_data, away_data, request.scene, ridge
+                home_data, away_data, request.scene, ridge, rolling_ctx=rolling_ctx
             )
             coefficients = {"model": ridge.get("version", "ridge")}
             style_matchup = self._calc_style_matchup_simple(home_data, away_data)
@@ -279,14 +363,31 @@ class TeamService:
         fused_away = round((fused_total - fused_diff) / 2)
         return fused_home, fused_away, fused_total, fused_diff
 
-    def _build_feature_values(self, home_data, away_data, scene: str) -> dict:
-        """按 Mode B 口径构造 16 个特征值（与训练端 mode_b_features 严格一致）"""
+    def _build_feature_values(self, home_data, away_data, scene: str, rolling_ctx=None) -> dict:
+        """按 Mode B 口径构造 16 个特征值（优先使用逐场滚动统计，与回测 mode_b_features 严格一致）"""
         is_playoff = 1 if scene == "季后赛" else 0
 
-        h_ppg = home_data.points_per_game or 110.0
-        h_oppg = home_data.opponent_points or 110.0
-        a_ppg = away_data.points_per_game or 108.0
-        a_oppg = away_data.opponent_points or 110.0
+        if rolling_ctx:
+            hr, ar = rolling_ctx
+            h_ppg, h_oppg = hr["ppg"], hr["oppg"]
+            a_ppg, a_oppg = ar["ppg"], ar["oppg"]
+            h_win_pct, a_win_pct = hr["win_pct"], ar["win_pct"]
+            h_recent_wr, a_recent_wr = hr["recent_wr"], ar["recent_wr"]
+            h_home_ppg, a_away_ppg = hr["home_ppg"], ar["away_ppg"]
+            h_momentum, a_momentum = hr["momentum"], ar["momentum"]
+        else:
+            h_ppg = home_data.points_per_game or 110.0
+            h_oppg = home_data.opponent_points or 110.0
+            a_ppg = away_data.points_per_game or 108.0
+            a_oppg = away_data.opponent_points or 110.0
+            h_win_pct = home_data.win_percentage or 0.5
+            a_win_pct = away_data.win_percentage or 0.5
+            h_recent_wr = home_data.recent_win_rate or h_win_pct
+            a_recent_wr = away_data.recent_win_rate or a_win_pct
+            h_home_ppg = home_data.home_ppg or h_ppg
+            a_away_ppg = away_data.away_ppg or a_ppg
+            h_momentum = home_data.momentum or h_ppg
+            a_momentum = away_data.momentum or a_ppg
 
         # Mode B 口径：节奏与效率由得分推导
         h_pace = (h_ppg + h_oppg) / LEAGUE_TOTAL_POINTS * 100
@@ -296,11 +397,6 @@ class TeamService:
         a_ortg = a_ppg / max(a_pace, 1) * 100
         a_drtg = a_oppg / max(a_pace, 1) * 100
 
-        h_win_pct = home_data.win_percentage or 0.5
-        a_win_pct = away_data.win_percentage or 0.5
-        h_home_ppg = home_data.home_ppg or h_ppg
-        a_away_ppg = away_data.away_ppg or a_ppg
-
         return {
             "home_ppg": h_ppg,
             "away_ppg": a_ppg,
@@ -308,25 +404,25 @@ class TeamService:
             "away_oppg": a_oppg,
             "home_win_pct": h_win_pct,
             "away_win_pct": a_win_pct,
-            "home_recent_wr": home_data.recent_win_rate or h_win_pct,
-            "away_recent_wr": away_data.recent_win_rate or a_win_pct,
+            "home_recent_wr": h_recent_wr,
+            "away_recent_wr": a_recent_wr,
             "home_net_rtg": h_ortg - h_drtg,
             "away_net_rtg": a_ortg - a_drtg,
             "home_pace": h_pace,
             "away_pace": a_pace,
             "home_away_diff": h_home_ppg - a_away_ppg,
             "is_playoff": is_playoff,
-            "home_momentum": home_data.momentum or h_ppg,
-            "away_momentum": away_data.momentum or a_ppg,
+            "home_momentum": h_momentum,
+            "away_momentum": a_momentum,
         }
 
-    def _feature_contributions(self, home_data, away_data, scene: str, ridge: dict) -> list:
+    def _feature_contributions(self, home_data, away_data, scene: str, ridge: dict, rolling_ctx=None) -> list:
         """把预测分差拆解到各特征组，供前端可视化。
 
         单特征贡献在存在代数共线时并不稳定（pace / net_rtg 完全由 ppg、oppg 决定），
         因此按设计层级聚合后再呈现，避免出现"某特征贡献为负却不合直觉"的读数。
         """
-        values = self._build_feature_values(home_data, away_data, scene)
+        values = self._build_feature_values(home_data, away_data, scene, rolling_ctx=rolling_ctx)
         per_feature = {}
         for name in ridge["features"]:
             z = ((float(values[name]) - ridge["scaler_mean"][name])
@@ -348,14 +444,12 @@ class TeamService:
         groups.sort(key=lambda g: abs(g["contribution"]), reverse=True)
         return groups
 
-    def _predict_ridge(self, home_data, away_data, scene: str, ridge: dict) -> tuple:
-        """用 Ridge 回归模型预测（v3：Mode B 19 维特征，无数据泄漏）
+    def _predict_ridge(self, home_data, away_data, scene: str, ridge: dict, rolling_ctx=None) -> tuple:
+        """用 Ridge 回归模型预测（v3：Mode B 16 维时点安全特征，无数据泄漏）
 
-        特征口径必须与训练端（scripts/train_model_ridge_v3.py / mode_b_features）
-        严格一致：节奏与效率类特征由得分推导，而不是直接取 team_data 中
-        bbref 的真实效率值 —— 后者量纲不同，会造成训练/服务特征错配。
+        特征口径与训练端（scripts/train_model_ridge_v3.py / mode_b_features）严格一致。
         """
-        values = self._build_feature_values(home_data, away_data, scene)
+        values = self._build_feature_values(home_data, away_data, scene, rolling_ctx=rolling_ctx)
 
         # 按模型保存的特征顺序取值，避免位置错配
         features = [float(values[k]) for k in ridge["features"]]
@@ -710,6 +804,7 @@ class TeamService:
             away_team_id=request.away_team_id,
             away_team_name="客队",
             scene=request.scene,
+            home_win_prob=0.5,
             predict_home_score=110,
             predict_away_score=105,
             predict_total_score=215,

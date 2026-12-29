@@ -106,7 +106,7 @@ const baseMenuItems = [
 
 // 管理员专属菜单
 const adminMenuItems = [
-  { path: '/odds', label: '赔率管理', icon: Money },
+  { path: '/odds', label: '市场数据管理', icon: Money },
   { path: '/record', label: '预测记录', icon: Document },
   { path: '/admin', label: '后台管理', icon: Management },
   { path: '/task', label: '定时任务', icon: Timer },

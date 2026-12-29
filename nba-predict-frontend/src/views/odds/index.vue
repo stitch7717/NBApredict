@@ -1,6 +1,6 @@
 <template>
   <div class="odds-page">
-    <h2 class="page-title">赔率管理</h2>
+    <h2 class="page-title">市场数据管理</h2>
 
     <!-- 按日期查询赔率数据 -->
     <div class="neu-card" style="margin-bottom:20px">
